@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "name": "未命名",
+  "view": {
+    "x": -55.21993914778204,
+    "y": 128.0319974589063,
+    "zoom": 0.892857142857143
+  },
+  "nodes": [
+    {
+      "id": "n_yram0",
+      "type": "text",
+      "x": 511,
+      "y": -33,
+      "w": 260,
+      "data": {
+        "text": "一只小猫在哈气（龇牙）"
+      }
+    },
+    {
+      "id": "n_z8z21",
+      "type": "video",
+      "x": 914,
+      "y": -75,
+      "w": 320,
+      "data": {
+        "prompt": "",
+        "model": "seedance-2.0-mini",
+        "resolution": "480p",
+        "ratio": "16:9",
+        "duration": 4,
+        "status": "ok",
+        "taskId": "cgt-20261110171101-w8wba",
+        "taskStatus": "succeeded",
+        "file": "/api/file/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243.mp4",
+        "lastFrame": "/api/file/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243-lastframe.png",
+        "error": null,
+        "estimate": "480p 4s ≈ 0.88 元",
+        "startAt": 1794301864203
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e_zazb2",
+      "from": "n_yram0",
+      "to": "n_z8z21",
+      "role": "prompt"
+    }
+  ],
+  "savedAt": "2026-11-10T09:16:27.350Z"
+}

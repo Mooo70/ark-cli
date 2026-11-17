@@ -3,6 +3,7 @@ chcp 65001 >nul
 cd /d "%~dp0"
 echo.
 echo   ark - local console  http://127.0.0.1:5199
+echo   canvas  ->  http://127.0.0.1:5199/canvas   (also in left sidebar)
 echo   close this window or press Ctrl+C to stop
 echo.
 node bin\ark.js ui --port 5199 --open

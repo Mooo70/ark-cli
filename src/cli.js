@@ -1,18 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, CONFIG_DIR, readConfig, resolveApiKey, writeConfig } from './config.js';
-import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, resolveModel, resolveImageModel, estimateCost, estimateImageCost } from './models.js';
+import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost } from './models.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, queryTask, waitTask, slugify, stamp } from './ark.js';
 import { buildImagePayload, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAccessKey } from './account.js';
 import { canonicalQuery, signedRequest, toXDate } from './sign.js';
 import { PRESET_ORDER, resolvePreset } from './presets.js';
+import { buildOptimizeRequest, buildVideoContext, optimizePrompt, parseOptimizeOutput, resolveLlmTarget } from './prompt.js';
 
 const HELP = `ark — 火山方舟生视频 CLI（Seedance 系列）
 
 用法
   ark video "<提示词>" [选项]        创建视频任务 → 轮询 → 下载到 ./output
   ark image "<提示词>" [选项]        生成图片（Seedream，同步返回）→ 下载到 ./output/images
+  ark prompt "<原始提示词>" [选项]    按 Seedance 方法论把粗糙描述重写成标准提示词（不消耗视频额度）
   ark task <任务ID>                  查询/继续等待某个任务
   ark models                         列出内置模型与价格
   ark account                        查余额、开通状态、免费额度（需要 Access Key）
@@ -78,6 +80,17 @@ account
   需要 Access Key：ark config set access-key <AK> / secret-key <SK>
   （方舟 API Key 只能调模型，查余额和开通状态必须用 AK/SK）
 
+prompt 选项（提示词优化，走对话模型，不计视频额度）
+  -m, --model <名>        对话模型：doubao-seed-2.1-pro（默认）| 2.1-lite | 2.1-turbo | 2.0-lite | 完整 ID
+                          也可写成 --llm <名>；默认值可用环境变量 ARK_PROMPT_MODEL 或
+                          ~/.ark/config.json 的 promptModel 覆盖
+      --ratio/--resolution/--duration  当前出片参数，会作为上下文一起给模型
+      --image/--last-frame/--ref       有素材时用来告诉模型「已有首帧/参考图」，只影响写法
+      --json              输出 {prompt, analysis, notes, model, usage}
+      --dry-run           只打印将要发送的请求体（含 system prompt 长度），不发请求
+  ark prompt --list       列出内置对话模型（含是否已开通的提示）
+  提示：方法论来自 docs/prompt-pe.md；模型未开通会返回 404 ModelNotOpen 并给出开通地址
+
 示例
   ark config set api-key sk-xxxx
   ark video "夜晚的东京街头，霓虹倒影，镜头缓慢推进" -R 480p -d 5 --mute
@@ -87,6 +100,7 @@ account
   ark video "五只奶蛙端着蛋糕直立行走" --preset green-gen    # 出可抠像绿幕素材
   ark video --preset green-edit --video ./green.mp4         # 绿幕素材补全环境
   ark cost -R 480p -d 8
+  ark prompt "公园里一只猫玩球，天气晴朗" -R 720p -d 10   # 先优化提示词，再拿去出片
   ark image "一只圆头奶蛙站在木地板上，暖光，产品摄影" --size 2K --ratio 1:1
   ark image "把背景换成纯白" --ref ./奶蛙.png
   ark image "奶蛙端着蛋糕，四种配色" -n 4 --size 2K
@@ -100,12 +114,12 @@ const VALUE_FLAGS = new Set([
   'ref', 'r', 'video', 'audio', 'task-type', 'seed', 'out', 'o', 'timeout', 'body',
   'port', 'host', 'output-format', 'callback-url', 'expires', 'priority', 'safety-id',
   'service-tier', 'draft-from', 'status', 'page-size', 'size', 'n', 'format', 'compare',
-  'preset', 'with-audio',
+  'preset', 'with-audio', 'llm',
 ]);
 const MULTI_FLAGS = new Set(['ref', 'r', 'video', 'audio']);
 const BOOL_FLAGS = new Set([
   'mute', 'watermark', 'draft', 'json', 'dry-run', 'help', 'h', 'selftest', 'yes', 'open',
-  'camera-fixed', 'return-last-frame', 'with-audio',
+  'camera-fixed', 'return-last-frame', 'with-audio', 'list',
 ]);
 
 function parseArgs(argv) {
@@ -214,12 +228,17 @@ export function normalizeVideoOptions(flags) {
 
   // 用样片任务 ID 出正式片：只传 model + draft_task，其余参数由平台复用
   if (draftFrom) {
+    // 复用清单里唯独没有 resolution：不传就落回模型默认值（720p），必须显式带上
+    const explicitRes = pick(flags, 'resolution', 'R');
+    if (explicitRes && model.resolutions && !model.resolutions.includes(explicitRes)) {
+      fail(`模型 ${model.label} 支持的分辨率：${model.resolutions.join(' / ')}，收到 ${explicitRes}`);
+    }
     return {
       model,
       modelId: model.id,
       prompt: '',
       draftFrom: String(draftFrom).trim(),
-      resolution: undefined,
+      resolution: explicitRes,
       ratio: undefined,
       duration: undefined,
       firstFrame: undefined,
@@ -270,6 +289,13 @@ export function normalizeVideoOptions(flags) {
     fail('至少要给一句提示词，或一张首帧/参考图，或一段参考视频');
   }
 
+  // 样片模式：官方只出 480p，resolution 传什么都不影响这一步，所以直接按 480p 提交。
+  // 留着 1080p 一起发只会让人以为这一步按 1080p 计费。
+  const draft = Boolean(flags.draft);
+  if (draft && !model.draft) {
+    fail(`样片模式只有支持 draft 的模型能用：${model.label} 不支持，当前仅 Seedance 2.5`);
+  }
+
   let extra = null;
   const bodyFlag = pick(flags, 'body');
   if (bodyFlag) {
@@ -284,7 +310,7 @@ export function normalizeVideoOptions(flags) {
     model,
     modelId: model.id,
     prompt,
-    resolution,
+    resolution: draft ? '480p' : resolution,
     ratio,
     duration,
     firstFrame,
@@ -299,7 +325,7 @@ export function normalizeVideoOptions(flags) {
     presetName: preset ? preset.name : undefined,
     presetHint: preset ? preset.hint : undefined,
     watermark: Boolean(flags.watermark),
-    draft: Boolean(flags.draft),
+    draft,
     cameraFixed,
     returnLastFrame,
     outputFormat,
@@ -461,8 +487,10 @@ async function runVideo(opts, flags) {
   const { key: apiKey, source } = resolveApiKey();
   if (!json) {
     if (opts.draftFrom) {
-      console.log(`模式      样片转正式片（复用样片 ${opts.draftFrom} 的场景结构，分辨率/时长等由平台复用）`);
+      console.log(`模式      样片转正式片（复用样片 ${opts.draftFrom} 的文案/素材/时长/画幅/种子）`);
       console.log(`模型      ${opts.model.label}（${opts.modelId}）`);
+      console.log(`分辨率    ${opts.resolution || '未指定 → 平台默认 720p'}${opts.resolution ? '' : '（要 1080p 请加 -R 1080p）'}`);
+      console.log('计费      这一步按目标分辨率全额计费，样片那一步已单独扣过');
     } else {
       console.log(`模型      ${opts.model.label}（${opts.modelId}）`);
       if (opts.presetName) {
@@ -768,6 +796,76 @@ function cmdCost(flags) {
   console.log(`费用      ≈ ${cost} 元`);
 }
 
+/* ---------------- 提示词优化 ---------------- */
+
+async function cmdPrompt(flags, positional) {
+  if (flags.list) {
+    const cur = resolveLlmTarget(pick(flags, 'llm', 'model', 'm'));
+    console.log('对话模型（提示词优化用）');
+    for (const [key, m] of Object.entries(LLM_MODELS)) {
+      const mark = m.id === cur.id ? ' ← 当前' : '';
+      console.log(`  ${key.padEnd(22)} ${m.id}${mark}`);
+    }
+    console.log(`\n当前生效：${cur.id}（来源：${cur.source}）`);
+    console.log('未开通会返回 404 ModelNotOpen，到控制台开通管理页开通即可');
+    return;
+  }
+
+  const text = positional.slice(1).join(' ').trim();
+  if (!text) fail('缺少提示词。用法：ark prompt "你的原始提示词"');
+
+  const ctx = buildVideoContext({
+    model: pick(flags, 'model', 'm'),
+    resolution: pick(flags, 'resolution', 'R'),
+    ratio: pick(flags, 'ratio'),
+    duration: pick(flags, 'duration', 'd'),
+    taskType: pick(flags, 'task-type'),
+    hasFirstFrame: Boolean(pick(flags, 'image', 'i')),
+    hasLastFrame: Boolean(pick(flags, 'last-frame')),
+    refImageCount: (pick(flags, 'ref', 'r') || []).length,
+    refVideoCount: (pick(flags, 'video') || []).length,
+    refAudioCount: (pick(flags, 'audio') || []).length,
+  });
+
+  const requested = pick(flags, 'llm') || pick(flags, 'model', 'm');
+  const llm = resolveLlmTarget(requested);
+
+  if (flags['dry-run']) {
+    const { url, body } = buildOptimizeRequest({ prompt: text, context: ctx, llm });
+    if (flags.json) {
+      console.log(JSON.stringify({ url, body }, null, 2));
+      return;
+    }
+    const sysLen = body.messages[0].content.length;
+    console.log(`[dry-run] POST ${url}`);
+    console.log(`  模型      ${body.model}`);
+    console.log(`  system    ${sysLen} 字（docs/prompt-pe.md）`);
+    console.log(`  上下文    ${ctx || '（无）'}`);
+    console.log(`  用户输入  ${text.slice(0, 60)}${text.length > 60 ? '…' : ''}`);
+    console.log(`\n请求体\n${JSON.stringify(body, null, 2)}`);
+    return;
+  }
+
+  const apiKey = resolveApiKey().key;
+  console.log(`优化中…（${llm.id}${llm.source !== '命令行参数' ? ` · ${llm.source}` : ''}）`);
+  const r = await optimizePrompt({ apiKey, prompt: text, context: ctx, llm });
+
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, model: r.model, usage: r.usage, prompt: r.prompt, analysis: r.analysis, notes: r.notes }, null, 2));
+    return;
+  }
+  console.log('');
+  console.log('优化后提示词');
+  console.log('-'.repeat(60));
+  console.log(r.prompt);
+  console.log('-'.repeat(60));
+  if (r.analysis) console.log(`\n原提示词的问题\n${r.analysis}`);
+  if (r.notes) console.log(`\n改了什么\n${r.notes}`);
+  if (r.usage) console.log(`\ntokens  输入 ${r.usage.prompt_tokens ?? '?'} / 输出 ${r.usage.completion_tokens ?? '?'}`);
+  if (!r.structured) console.log('\n（模型未按 JSON 返回，已把整段当成提示词，analysis/notes 为空）');
+  console.log(`\n下一步：ark video "<上面的提示词>" -R 480p -d 5`);
+}
+
 /* ---------------- 自检（离线，不发请求） ---------------- */
 
 async function selftest() {
@@ -993,6 +1091,63 @@ async function selftest() {
     assert(threw, '未知预设想报错但没报');
   });
 
+  check('样片：draft 强制 480p，正式片必须显式带分辨率', () => {
+    const a = normalizeVideoOptions({ prompt: 'x', draft: true, duration: 5, resolution: '1080p' });
+    assert(a.resolution === '480p', '样片应强制 480p，收到 ' + a.resolution);
+    assert(a.draft === true, 'draft 未透传到请求体');
+    const b = normalizeVideoOptions({ 'draft-from': 'cgt-1', resolution: '1080p' });
+    assert(b.resolution === '1080p', '正式片未显式带分辨率');
+    assert(b.draft === false && b.draftFrom === 'cgt-1', '正式片不该再带 draft');
+    const c = normalizeVideoOptions({ 'draft-from': 'cgt-1' });
+    assert(c.resolution === undefined, '未指定时应交给平台默认值');
+    let threw = false;
+    try { normalizeVideoOptions({ prompt: 'x', model: 'seedance-2.0', draft: true }); } catch { threw = true; }
+    assert(threw, '不支持 draft 的模型应被拦截');
+  });
+
+  check('对话模型别名与默认 ID', () => {
+    assert(resolveLlmModel('2.1-pro').id === 'doubao-seed-2-1-pro-260915', '别名 2.1-pro 失效');
+    assert(resolveLlmModel('doubao-seed-2.1-lite').id === 'doubao-seed-2-1-lite-260915', '别名 2.1-lite 失效');
+    assert(resolveLlmModel('lite').id === 'doubao-seed-2-1-lite-260915', '短别名 lite 失效');
+    assert(resolveLlmModel('my-endpoint-1').id === 'my-endpoint-1', '未知 ID 应透传');
+    assert(DEFAULT_LLM_MODEL in LLM_MODELS, '默认对话模型不在表里');
+  });
+  check('提示词优化请求体：system 为方法论、不重试、模型来自模型表', () => {
+    // 显式指定模型，避免自检受 ~/.ark/config.json 的 promptModel 影响
+    const { url, body } = buildOptimizeRequest({ prompt: '公园里一只猫玩球', context: buildVideoContext({ ratio: '16:9', duration: 5 }), llm: DEFAULT_LLM_MODEL });
+    assert(url.endsWith('/chat/completions'), `url 错 ${url}`);
+    assert(body.model === LLM_MODELS[DEFAULT_LLM_MODEL].id, `model 错 ${body.model}`);
+    assert(body.messages.length === 2 && body.messages[0].role === 'system', 'messages 结构错');
+    assert(body.messages[0].content.length > 500, 'system prompt 过短，方法论可能没读到');
+    assert(body.messages[1].content.includes('公园里一只猫玩球'), '用户提示词没进 user message');
+    assert(body.messages[1].content.includes('16:9'), '出片参数上下文没带进去');
+    // 2.1-pro 关思考会 404 ModelNotOpen，所以默认模型必须不带 thinking
+    assert(!('thinking' in body), '默认模型不该带 thinking 参数');
+    const mini = buildOptimizeRequest({ prompt: 'x', llm: 'doubao-seed-2.0-mini' });
+    assert(mini.body.thinking?.type === 'disabled', 'mini 应关闭深度思考');
+  });
+  check('提示词优化：空输入与超长输入被拦', () => {
+    let threw = 0;
+    try { buildOptimizeRequest({ prompt: '   ' }); } catch { threw++; }
+    try { buildOptimizeRequest({ prompt: 'x'.repeat(4001) }); } catch { threw++; }
+    assert(threw === 2, `只拦下 ${threw} 条`);
+  });
+  check('提示词优化：JSON 输出解析与纯文本兜底', () => {
+    const a = parseOptimizeOutput('```json\n{"prompt":"@图1 为女主。0-5 秒：…","analysis":"太短","notes":"补了分镜"}\n```');
+    assert(a.structured === true, '带围栏的 JSON 没解析出来');
+    assert(a.prompt.startsWith('@图1'), 'prompt 字段丢了');
+    assert(a.notes === '补了分镜', 'notes 丢了');
+    const b = parseOptimizeOutput('这里是优化后的提示词，没有 JSON');
+    assert(b.structured === false && b.prompt.includes('优化后的提示词'), '纯文本兜底失效');
+    // 实测会遇到：模型把多行提示词直接塞进 JSON 字符串（换行不转义 → 非法 JSON），且 analysis 是数组
+    const broken = '{"prompt": "第一段。\n\n0-5 秒：动作。", "analysis": ["问题一", "问题二"], "notes": ["改动一"]}';
+    const c = parseOptimizeOutput(broken);
+    assert(c.structured === true, '非法 JSON 没被宽松解析救回来');
+    assert(!/"prompt"\s*:/.test(c.prompt), 'prompt 里残留 JSON 结构');
+    assert(c.prompt.includes('0-5 秒'), '多行提示词内容丢失');
+    assert(c.analysis === '问题一；问题二' && c.notes === '改动一', '数组形式的 analysis/notes 没合并');
+  });
+
   let failed = 0;
   for (const [ok, name] of checks) {
     if (!ok) failed++;
@@ -1040,6 +1195,9 @@ export async function main(argv) {
     case 'image':
     case 'img':
       return cmdImage(flags, positional);
+    case 'prompt':
+    case 'pe':
+      return cmdPrompt(flags, positional);
     case 'task':
       return runTask(flags, positional);
     case 'cost':

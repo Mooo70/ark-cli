@@ -184,6 +184,12 @@ tokens/s = 宽 × 高 × 帧率 / 1024        （480p 854×480、720p 1280×720�
 ```
 
 - 场景结构、镜头调度等参数由平台**自动复用**；`seed` 等禁止再次传入
+- **复用清单**：`model`、`content.text`、`content.image_url`、`generate_audio`、`seed`、`ratio`、`duration`、`camera_fixed`
+- ⚠️ **`resolution` 不在复用清单里**：第二步不显式传 `resolution`，就按模型默认值出片（720p），
+  等于两步钱都花了却拿到 720p。本项目的 `--draft-from` 必须显式带 `-R`，网页端自动带当前选中档位。
+- ⚠️ 第一步 `draft: true` 固定只出 **480p**，同时传 `resolution: 1080p` 不会生效；本项目在
+  `normalizeVideoOptions` 与 `/api/video` 两处都归一成 480p。
+- 计费：两步**各自独立计费**，第一步按 480p 单价，第二步按目标分辨率单价。
 - 样片任务 ID 有效期：2026-10-28 10:00 (UTC+8) 之后创建的有效 14 天，之前创建的 7 天
 
 ## 11. 任务管理接口

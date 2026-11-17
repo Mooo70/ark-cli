@@ -4,12 +4,13 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_FILE, readConfig, resolveApiKey, writeConfig } from './config.js';
-import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, MODELS, estimateCost } from './models.js';
+import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, estimateCost } from './models.js';
 import { normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { probeVideo } from './probe.js';
 import { presetList } from './presets.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, slugify, stamp, waitTask } from './ark.js';
 import { normalizeVideoOptions } from './cli.js';
+import { buildVideoContext, optimizePrompt, resolveLlmTarget } from './prompt.js';
 import { BALANCE_THRESHOLD, buildAccountReport, resolveAccessKey } from './account.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -19,6 +20,21 @@ const MIME_WEB = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; chars
 /** 内存任务表：进程重启即丢，够本地用。 */
 const tasks = new Map();
 const OUTPUT_DIR = path.resolve(process.env.ARK_OUTPUT_DIR || 'output');
+/** 画布文档目录：一个画布一个 JSON，纯前端状态，服务端只负责存取。 */
+const CANVAS_DIR = path.resolve(process.env.ARK_CANVAS_DIR || 'canvas');
+
+/** 画布名消毒：只允许中英文数字与 . _ - 空格，拒绝任何路径成分。 */
+function safeCanvasName(raw) {
+  const name = String(raw || '').trim();
+  if (!name || name.length > 64) return null;
+  if (name.includes('..') || /[/\\:*?"<>|]/.test(name)) return null;
+  if (!/^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 .-]*$/.test(name)) return null;
+  return name;
+}
+
+function canvasPath(name) {
+  return path.join(CANVAS_DIR, `${name}.json`);
+}
 /** 进程启动时刻，随 /api/state 下发，用于页面上自证「你连的是哪个实例」。 */
 const STARTED_AT = new Date().toISOString();
 
@@ -53,6 +69,21 @@ function readBody(req, limitBytes = 70 * 1024 * 1024) {
   });
 }
 
+/** 只接受 http(s) / dataURL，其余一律拒绝（不通过 HTTP 接口暴露任意本地路径）。 */
+/**
+ * 画布场景：产物在页面上是 /api/file/xxx，服务端拿到的必须是本地文件或 dataURL。
+ * 这里把 /api/file/ 前缀映射回 OUTPUT_DIR 下的真实路径，前端就不必为了传首帧去做 base64 转换。
+ */
+function localizeRef(v) {
+  if (typeof v !== 'string') return v;
+  const m = /^\/api\/file\/(.+)$/.exec(v.trim());
+  if (!m) return v;
+  const rel = decodeURIComponent(m[1]).replace(/\\/g, '/').replace(/^\/+/, '');
+  const abs = path.resolve(OUTPUT_DIR, rel);
+  const rootWithSep = OUTPUT_DIR.endsWith(path.sep) ? OUTPUT_DIR : OUTPUT_DIR + path.sep;
+  return abs.startsWith(rootWithSep) && fs.existsSync(abs) ? abs : v;
+}
+
 function modelList() {
   return Object.entries(MODELS).map(([key, m]) => ({
     key,
@@ -78,6 +109,16 @@ function imageModelList() {
     maxImages: m.maxImages,
     maxRefs: m.maxRefs,
     pricePerImage: m.pricePerImage,
+  }));
+}
+
+function llmModelList() {
+  const cur = resolveLlmTarget();
+  return Object.entries(LLM_MODELS).map(([key, m]) => ({
+    key,
+    label: m.label,
+    id: m.id,
+    active: m.id === cur.id,
   }));
 }
 
@@ -135,6 +176,9 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
 }
 
 async function handleCreate(body) {
+  const firstFrame = localizeRef(body.firstFrame);
+  const lastFrame = localizeRef(body.lastFrame);
+  const refImages = (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef);
   let opts;
   try {
     opts = normalizeVideoOptions({
@@ -143,9 +187,9 @@ async function handleCreate(body) {
       resolution: body.resolution,
       ratio: body.ratio,
       duration: body.duration,
-      image: body.firstFrame && body.firstFrame.startsWith('data:') ? body.firstFrame : undefined,
-      'last-frame': body.lastFrame && body.lastFrame.startsWith('data:') ? body.lastFrame : undefined,
-      ref: Array.isArray(body.refImages) ? body.refImages : [],
+      image: firstFrame && firstFrame.startsWith('data:') ? firstFrame : undefined,
+      'last-frame': lastFrame && lastFrame.startsWith('data:') ? lastFrame : undefined,
+      ref: refImages,
       video: Array.isArray(body.refVideos) ? body.refVideos : [],
       audio: Array.isArray(body.refAudios) ? body.refAudios : [],
       'task-type': body.taskType || 'auto',
@@ -163,11 +207,14 @@ async function handleCreate(body) {
     return { code: 400, body: { ok: false, error: err.message } };
   }
   // 非 data: 的本地路径/URL 直接交给 toRef
-  if (body.firstFrame && !String(body.firstFrame).startsWith('data:')) opts.firstFrame = body.firstFrame;
-  if (body.lastFrame && !String(body.lastFrame).startsWith('data:')) opts.lastFrame = body.lastFrame;
+  if (firstFrame && !String(firstFrame).startsWith('data:')) opts.firstFrame = firstFrame;
+  if (lastFrame && !String(lastFrame).startsWith('data:')) opts.lastFrame = lastFrame;
   opts.generateAudio = body.generateAudio !== false;
   opts.watermark = Boolean(body.watermark);
-  opts.draft = Boolean(body.draft);
+  // 出正式片时不能同时带 draft:true，否则等于让平台「再出一个样片」
+  opts.draft = Boolean(body.draft) && !opts.draftFrom;
+  // 官方：draft 只出 480p。统一归一，别让请求里同时出现 1080p 误导计费判断
+  if (opts.draft) opts.resolution = '480p';
 
   let apiKey;
   try {
@@ -227,7 +274,7 @@ async function handleImage(body) {
       size: body.size,
       ratio: body.ratio,
       n: body.count ?? body.n ?? 1,
-      ref: Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : [],
+      ref: (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef),
       watermark: body.watermark,
       format: body.format,
     });
@@ -278,7 +325,7 @@ async function handleImageCompare(body) {
       size: body.size,
       ratio: body.ratio,
       n: 1,
-      ref: Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : [],
+      ref: (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef),
       watermark: body.watermark,
     });
   } catch (err) {
@@ -395,6 +442,14 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         return;
       }
 
+      if (req.method === 'GET' && p === '/canvas') {
+        const file = path.join(WEB_DIR, 'canvas.html');
+        if (!fs.existsSync(file)) return sendJson(res, 404, { error: 'canvas.html 不存在' });
+        res.writeHead(200, { 'Content-Type': MIME_WEB['.html'], 'Cache-Control': 'no-store' });
+        res.end(fs.readFileSync(file));
+        return;
+      }
+
       if (req.method === 'GET' && p === '/api/state') {
         const cfg = readConfig();
         const envKey = process.env.ARK_API_KEY && process.env.ARK_API_KEY.trim();
@@ -410,6 +465,9 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
           models: modelList(),
           defaultImageModel: DEFAULT_IMAGE_MODEL,
           imageModels: imageModelList(),
+          promptModel: resolveLlmTarget().id,
+          promptModelSource: resolveLlmTarget().source,
+          llmModels: llmModelList(),
           configFile: CONFIG_FILE,
         });
         return;
@@ -435,6 +493,13 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         if (secretKey) {
           cfg.secretKey = secretKey;
           saved.secretKey = '已保存 ' + secretKey.length + ' 字符';
+        }
+
+        // 网页「优化提示词」旁边的模型下拉：选了就写进 config，下次打开还是它
+        const promptModel = String(body.promptModel || '').trim();
+        if (promptModel) {
+          cfg.promptModel = promptModel;
+          saved.promptModel = promptModel;
         }
 
         if (!Object.keys(saved).length) {
@@ -504,6 +569,44 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         return sendJson(res, out.code, out.body);
       }
 
+      if (req.method === 'POST' && p === '/api/optimize-prompt') {
+        const body = await readBody(req, 1 * 1024 * 1024);
+        const text = String(body.prompt || '').trim();
+        if (!text) return sendJson(res, 400, { ok: false, error: '提示词为空' });
+        let apiKey;
+        try {
+          apiKey = resolveApiKey().key;
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+        const ctx = buildVideoContext({
+          model: body.model,
+          resolution: body.resolution,
+          ratio: body.ratio,
+          duration: body.duration,
+          taskType: body.taskType,
+          hasFirstFrame: Boolean(body.hasFirstFrame),
+          hasLastFrame: Boolean(body.hasLastFrame),
+          refImageCount: body.refImageCount,
+          refVideoCount: body.refVideoCount,
+          refAudioCount: body.refAudioCount,
+        });
+        try {
+          const r = await optimizePrompt({ apiKey, prompt: text, context: ctx, llm: body.llm || undefined });
+          return sendJson(res, 200, {
+            ok: true,
+            model: r.model,
+            prompt: r.prompt,
+            analysis: r.analysis,
+            notes: r.notes,
+            usage: r.usage,
+            structured: r.structured,
+          });
+        } catch (err) {
+          return sendJson(res, err.status === 404 ? 409 : 502, { ok: false, error: err.message, code: err.code || null });
+        }
+      }
+
       if (req.method === 'POST' && p === '/api/probe') {
         const body = await readBody(req);
         const out = await handleProbe(body);
@@ -552,6 +655,62 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         const entry = tasks.get(id);
         if (!entry) return sendJson(res, 404, { status: 'unknown', error: '没有这个任务（服务重启会清空内存任务表）' });
         return sendJson(res, 200, entry);
+      }
+
+      /* ---------- 画布文档：服务端只做存取，不含业务逻辑 ---------- */
+      if (req.method === 'GET' && p === '/api/canvases') {
+        fs.mkdirSync(CANVAS_DIR, { recursive: true });
+        const items = fs
+          .readdirSync(CANVAS_DIR)
+          .filter((f) => f.endsWith('.json'))
+          .map((f) => {
+            const full = path.join(CANVAS_DIR, f);
+            const st = fs.statSync(full);
+            let nodeCount = null;
+            try {
+              const doc = JSON.parse(fs.readFileSync(full, 'utf8'));
+              nodeCount = Array.isArray(doc.nodes) ? doc.nodes.length : null;
+            } catch {
+              /* 坏文件也列出来，让用户能看见并删除 */
+            }
+            return { name: f.replace(/\.json$/, ''), updatedAt: st.mtime.toISOString(), bytes: st.size, nodeCount };
+          })
+          .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+        return sendJson(res, 200, { ok: true, dir: CANVAS_DIR, items });
+      }
+
+      if (req.method === 'GET' && p === '/api/canvas') {
+        const name = safeCanvasName(url.searchParams.get('name'));
+        if (!name) return sendJson(res, 400, { ok: false, error: '画布名不合法（不允许路径字符）' });
+        const file = canvasPath(name);
+        if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: `没有画布「${name}」` });
+        try {
+          return sendJson(res, 200, { ok: true, name, doc: JSON.parse(fs.readFileSync(file, 'utf8')) });
+        } catch (err) {
+          return sendJson(res, 500, { ok: false, error: `画布 JSON 解析失败：${err.message}` });
+        }
+      }
+
+      if (req.method === 'POST' && p === '/api/canvas') {
+        const body = await readBody(req);
+        const name = safeCanvasName(body.name);
+        if (!name) return sendJson(res, 400, { ok: false, error: '画布名不合法（不允许路径字符）' });
+        if (!body.doc || typeof body.doc !== 'object' || !Array.isArray(body.doc.nodes)) {
+          return sendJson(res, 400, { ok: false, error: 'doc 必须是含 nodes 数组的对象' });
+        }
+        fs.mkdirSync(CANVAS_DIR, { recursive: true });
+        const doc = { ...body.doc, name, savedAt: new Date().toISOString() };
+        fs.writeFileSync(canvasPath(name), JSON.stringify(doc, null, 2), 'utf8');
+        return sendJson(res, 200, { ok: true, name, savedAt: doc.savedAt, nodes: doc.nodes.length, edges: (doc.edges || []).length });
+      }
+
+      if (req.method === 'DELETE' && p === '/api/canvas') {
+        const name = safeCanvasName(url.searchParams.get('name'));
+        if (!name) return sendJson(res, 400, { ok: false, error: '画布名不合法' });
+        const file = canvasPath(name);
+        if (!fs.existsSync(file)) return sendJson(res, 404, { ok: false, error: '没有这个画布' });
+        fs.unlinkSync(file);
+        return sendJson(res, 200, { ok: true, name });
       }
 
       if (req.method === 'GET' && p.startsWith('/api/file/')) {

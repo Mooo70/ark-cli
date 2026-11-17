@@ -32,7 +32,8 @@
   code, .mono, input[type="text"], select, textarea {
     font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   }
-  .app { display: grid; grid-template-columns: 268px 1fr; min-height: 100vh; }
+  /* minmax(0,1fr) 而不是 1fr：1fr 的最小值是 auto，长 URL 这类不可断行内容会把整列撑宽 */
+  .app { display: grid; grid-template-columns: 268px minmax(0, 1fr); min-height: 100vh; }
 
   /* ---------- 侧栏 ---------- */
   aside {
@@ -98,8 +99,10 @@
 
   /* ---------- 主区 ---------- */
   main { padding: 22px 26px 40px; max-width: 1180px; }
-  .grid2 { display: grid; grid-template-columns: 1.15fr .85fr; gap: 18px; align-items: start; }
-  @media (max-width: 1040px) { .grid2 { grid-template-columns: 1fr; } .app { grid-template-columns: 1fr; } aside { position: static; height: auto; } }
+  .grid2 { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 18px; align-items: start; }
+  @media (max-width: 1040px) { .grid2 { grid-template-columns: minmax(0, 1fr); } .app { grid-template-columns: minmax(0, 1fr); } aside { position: static; height: auto; } }
+  /* 整条宽度传导链都不许被内容撑开 */
+  main, .grid2 > *, .card, .field, .refblock, .reflist, .refitem { min-width: 0; }
 
   .panel {
     background: var(--panel); border: 1px solid var(--line);
@@ -173,8 +176,8 @@
   .refitem .u.url { color: #9ec2ff; }
   .refitem button { background: none; border: 0; color: var(--dim); cursor: pointer; font-size: 13px; padding: 0 2px; }
   .refitem button:hover { color: var(--err); }
-  .refadd { display: flex; gap: 6px; margin-top: 7px; }
-  .refadd input { flex: 1; font-size: 11.5px; padding: 6px 9px; }
+  .refadd { display: flex; gap: 6px; margin-top: 7px; min-width: 0; }
+  .refadd input { flex: 1; min-width: 0; font-size: 11.5px; padding: 6px 9px; }
   .refadd button { padding: 6px 10px; font-size: 11.5px; white-space: nowrap; }
   .dropnote { font-size: 10.5px; color: #5b6376; margin-top: 6px; }
   .refblock.dragover { border-color: var(--accent); background: #101620; }
@@ -209,6 +212,13 @@
     padding: 9px 14px; border-radius: 9px; font-size: 12.5px; cursor: pointer;
   }
   button.ghost:hover { color: var(--text); border-color: #3b4152; }
+  /* 「优化提示词」要在一排灰按钮里能被一眼看到，否则用户根本不知道有这个功能 */
+  button.pe-hint {
+    background: var(--accent-dim); border: 1px solid #4a5fa8; color: #dfe6ff;
+    padding: 9px 14px; border-radius: 9px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  }
+  button.pe-hint:hover { filter: brightness(1.15); }
+  button.pe-hint:disabled { opacity: .5; cursor: not-allowed; filter: none; }
   .hint { color: var(--dim); font-size: 11.5px; }
 
   /* 日志 */
@@ -335,6 +345,8 @@
       <span>seedance</span>
     </div>
 
+    <a href="/canvas" style="display:block;text-align:center;padding:7px;border:1px solid var(--accent);background:var(--accent-dim);border-radius:6px;color:var(--text);text-decoration:none;font-size:13px">打开画布 →</a>
+
     <div class="sect">
       <h3>API Key</h3>
       <div class="card">
@@ -385,6 +397,7 @@
       <div class="card">
         <div class="pricebig" id="cost">—</div>
         <div class="priceline" id="costLine">选择参数后估算</div>
+        <div class="priceline" id="costLine2" style="display:none"></div>
         <div class="spark"><i id="spark"></i></div>
       </div>
     </div>
@@ -443,6 +456,8 @@
               </select>
               <button class="ghost" id="tplSave" type="button">+ 存为模板</button>
               <button class="ghost" id="tplDel" type="button">删除</button>
+              <select id="peModel" title="优化提示词用哪个对话模型" style="width:auto;flex:none;font-size:11.5px;padding:6px 9px"></select>
+              <button class="pe-hint" id="peBtn" type="button">✨ 优化提示词</button>
               <span class="hint" id="charCount">0 字</span>
               <span class="hint" id="tplHint"></span>
             </div>
@@ -451,6 +466,18 @@
               <button class="ghost" id="tplNameOk" type="button">保存</button>
               <button class="ghost" id="tplNameCancel" type="button">取消</button>
             </div>
+          </div>
+
+          <div class="field" id="peBox" style="display:none">
+            <div class="label"><b>优化结果</b><span id="peMeta"></span></div>
+            <div id="peText" style="white-space:pre-wrap;font-size:12.5px;line-height:1.7;background:#0e1014;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:280px;overflow:auto"></div>
+            <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
+              <button class="ghost" id="peApply" type="button">采纳替换</button>
+              <button class="ghost" id="peRetry" type="button">换一版</button>
+              <button class="ghost" id="peClose" type="button">关闭</button>
+              <span class="hint">采纳会覆盖输入框，可用 Ctrl+Z 撤回</span>
+            </div>
+            <div class="hint" id="peNotes" style="margin-top:6px;line-height:1.6"></div>
           </div>
 
           <div class="field">
@@ -543,8 +570,9 @@
             <div class="toggles">
               <label class="tg"><input type="checkbox" id="genAudio" checked /> 生成原生音频</label>
               <label class="tg"><input type="checkbox" id="watermark" /> AI 水印</label>
-              <label class="tg"><input type="checkbox" id="draft" /> 样片模式（仅 480p）</label>
+              <label class="tg" id="draftWrap"><input type="checkbox" id="draft" /> <span id="draftLabel">样片模式（仅 480p）</span></label>
             </div>
+            <div class="hint" id="draftHint" style="display:none;margin-top:7px;line-height:1.7"></div>
           </div>
 
           <div class="field">
@@ -593,7 +621,7 @@
           <div class="pathtext" id="savePath"></div>
           <div id="draftAction" style="display:none;margin-top:11px">
             <button class="primary" id="makeFinal" style="padding:9px 18px;font-size:12.5px">用这个样片出正式片</button>
-            <div class="hint" style="margin-top:6px">样片是 480p 低成本的试片，确认构图与动作后由平台复用参数出正式片</div>
+            <div class="hint" id="draftActionHint" style="margin-top:6px">样片是 480p 低成本的试片，确认构图与动作后由平台复用参数出正式片</div>
           </div>
           <div id="lastFrameBox" style="display:none;margin-top:11px">
             <img id="lastFrameImg" style="width:100%;border-radius:9px;border:1px solid var(--line)" />
@@ -759,11 +787,58 @@ function chipGroup(container, values, active, onPick, suffixFn) {
 
 function modelOf(key) { return models.find((m) => m.key === key); }
 
+/* ---------- 样片模式 ----------
+ * 官方规则（docs/seedance-2-5.md §10）：
+ * 1) draft:true 只出 480p 样片，resolution 传什么都不影响这一步；
+ * 2) 第二步用 draft_task.id 出正式片，平台复用 model/text/image_url/generate_audio/seed/ratio/duration/camera_fixed，
+ *    **resolution 不在复用清单里**，不显式传就落回模型默认值（720p）。
+ * 所以：界面上的分辨率始终是「正式片档位」，勾了样片只改本次提交值为 480p。
+ */
+function draftOn() { return Boolean($('draft') && $('draft').checked); }
+function draftSupported() { const m = modelOf(cur.model); return Boolean(m && m.draft); }
+
+function syncDraftUi(m) {
+  const ok = Boolean(m && m.draft);
+  const input = $('draft');
+  const wrap = $('draftWrap');
+  if (!ok && input.checked) input.checked = false;
+  input.disabled = !ok;
+  wrap.style.opacity = ok ? '1' : '.45';
+  wrap.style.cursor = ok ? 'pointer' : 'not-allowed';
+  wrap.title = ok ? '' : '样片模式只有 Seedance 2.5 支持，换模型后再勾';
+  $('draftLabel').textContent = ok ? '样片模式（仅 480p）' : '样片模式（当前模型不支持）';
+
+  const hint = $('draftHint');
+  if (!input.checked) {
+    hint.style.display = 'none';
+    hint.textContent = '';
+    return;
+  }
+  const per = (m && m.pricePerSecond) || {};
+  const secs = cur.duration === -1 ? null : Number(cur.duration);
+  const dSample = per['480p'] && secs ? `约 ¥${(per['480p'] * secs).toFixed(2)}` : '按 480p 单价';
+  const dFinal = per[cur.resolution] && secs ? `约 ¥${(per[cur.resolution] * secs).toFixed(2)}` : '按正式片单价';
+  hint.style.display = '';
+  hint.innerHTML =
+    `本次只出 <b>480p 样片</b>（${escapeHtml(dSample)}）；满意后点产物下方「用这个样片出正式片」，` +
+    `正式片按 <b>${escapeHtml(cur.resolution)}</b> 出（${escapeHtml(dFinal)}）。` +
+    `<b>两步分别计费</b>。分辨率选项此时代表正式片档位，480p 已隐藏——样片就是 480p，正式片选它等于重复花钱。`;
+}
+
 function renderChips() {
   const m = modelOf(cur.model) || models[0];
   if (!m) return;
-  const res = m.resolutions || ['480p', '720p', '1080p'];
-  if (!res.includes(cur.resolution)) cur.resolution = res[0];
+  // 勾了样片时这一次固定是 480p，所以 480p 不该再作为「正式片档位」出现在选项里——
+  // 否则会出现「正式片按 480p 出」，两步花一样的钱、出一模一样的东西
+  const allRes = m.resolutions || ['480p', '720p', '1080p'];
+  const drafting = draftOn() && Boolean(m.draft);
+  const higherRes = allRes.filter((r) => r !== '480p');
+  const res = drafting && higherRes.length ? higherRes : allRes;
+  if (!res.includes(cur.resolution)) {
+    const wasSampleOnly = drafting && cur.resolution === '480p';
+    cur.resolution = res[0];
+    if (wasSampleOnly) log(`样片本身就是 480p，正式片档位已自动改为 ${cur.resolution}（选 480p 等于重复花钱）`, 'hl');
+  }
   chipGroup($('resChips'), res, cur.resolution, (v) => { cur.resolution = v; renderChips(); }, (v) => {
     const p = m.pricePerSecond && m.pricePerSecond[v];
     return p ? `¥${p}/s` : '';
@@ -788,7 +863,12 @@ function renderChips() {
   chipGroup($('ratioChips'), ratios, cur.ratio, (v) => { cur.ratio = v; renderChips(); });
 
   if (frames.first && cur.ratio !== 'adaptive') { cur.ratio = 'adaptive'; renderChips(); }
-  $('resHint').textContent = m.pricePerSecond ? `${m.label} · ${m.resolutions.join('/')}` : '该模型未内置单价';
+  syncDraftUi(m);
+  $('resHint').textContent = draftOn()
+    ? `正式片档位；本次样片固定 480p`
+    : m.pricePerSecond
+      ? `${m.label} · ${m.resolutions.join('/')}`
+      : '该模型未内置单价';
   renderTaskType();
   updateCost();
 }
@@ -885,17 +965,33 @@ function currentChipsPressed(id, val) {
 function updateCost() {
   const m = modelOf(cur.model);
   const secs = cur.duration === -1 ? null : Number(cur.duration);
+  const line2 = $('costLine2');
+  // 样片开启时本次实际提交 480p，大号数字要显示这一步真会扣的钱，而不是正式片档位的钱
+  const drafting = draftOn() && draftSupported();
+  const billedRes = drafting ? '480p' : cur.resolution;
   if (!m || !m.pricePerSecond || !secs) {
     $('cost').textContent = '—';
     $('costLine').textContent = cur.duration === -1 ? '时长为自动，无法预估' : '该模型未内置单价';
+    line2.style.display = 'none';
     $('spark').style.width = '0%';
     return;
   }
-  const per = m.pricePerSecond[cur.resolution];
-  if (!per) { $('cost').textContent = '—'; $('costLine').textContent = '该分辨率无单价'; return; }
+  const per = m.pricePerSecond[billedRes];
+  if (!per) { $('cost').textContent = '—'; $('costLine').textContent = `${billedRes} 无单价`; line2.style.display = 'none'; return; }
   const total = Math.round(per * secs * 100) / 100;
   $('cost').textContent = '¥ ' + total.toFixed(2);
-  $('costLine').textContent = `${cur.resolution} · ${secs}s · ¥${per}/s`;
+  $('costLine').textContent = drafting
+    ? `样片 ${billedRes} · ${secs}s · ¥${per}/s`
+    : `${cur.resolution} · ${secs}s · ¥${per}/s`;
+
+  const finalPer = drafting ? m.pricePerSecond[cur.resolution] : null;
+  if (finalPer) {
+    line2.style.display = '';
+    line2.textContent = `正式片 ${cur.resolution} · ${secs}s ≈ ¥${(Math.round(finalPer * secs * 100) / 100).toFixed(2)}（另计）`;
+  } else {
+    line2.style.display = 'none';
+  }
+
   const topRate = Math.max(...Object.values(m.pricePerSecond));
   const max = topRate * (m.duration ? m.duration.max : 30);
   $('spark').style.width = Math.min(100, (total / max) * 100) + '%';
@@ -928,6 +1024,14 @@ async function loadState() {
   sel.innerHTML = models.map((m) => `<option value="${m.key}">${m.label} · ${m.id}</option>`).join('');
   sel.value = s.defaultModel;
   cur.model = s.defaultModel;
+  // 优化提示词用的对话模型：默认取服务端生效值（config 的 promptModel），改一次就记住
+  if (Array.isArray(s.llmModels) && s.llmModels.length) {
+    $('peModel').innerHTML = s.llmModels
+      .map((m) => `<option value="${m.key}">${String(m.label || m.key).replace(/^Doubao-Seed-/, '')}</option>`)
+      .join('');
+    const hit = s.llmModels.find((m) => m.id === s.promptModel) || s.llmModels.find((m) => m.key === s.promptModel);
+    $('peModel').value = hit ? hit.key : s.llmModels[0].key;
+  }
   cur.resolution = '480p';
   renderChips();
   renderFilter();
@@ -937,7 +1041,89 @@ async function loadState() {
 }
 
 $('model').onchange = (e) => { cur.model = e.target.value; renderChips(); };
+$('draft').onchange = () => {
+  if ($('draft').checked) {
+    log('样片模式：本次只出 480p 样片，分辨率选项从此代表正式片档位，两步分别计费', 'hl');
+  }
+  renderChips();
+};
 $('prompt').oninput = (e) => { $('charCount').textContent = e.target.value.trim().length + ' 字'; };
+
+/* ---------- 提示词优化（走对话模型，不计视频额度） ---------- */
+let peResult = null, peBusy = false;
+
+$('peBtn').onclick = () => runPe();
+$('peModel').onchange = async (e) => {
+  const key = e.target.value;
+  try {
+    const r = await fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ promptModel: key }),
+    });
+    const j = await r.json();
+    if (j.ok) log(`优化模型已切换为 ${key}（已记住，下次不用再选）`, 'hl');
+    else log(`切换失败：${j.error || r.status}`, 'err');
+  } catch (err) {
+    log(`切换失败：${err.message}`, 'err');
+  }
+};
+$('peRetry').onclick = () => runPe();
+$('peClose').onclick = () => { $('peBox').style.display = 'none'; };
+$('peApply').onclick = () => {
+  if (!peResult) return;
+  $('prompt').value = peResult.prompt;
+  $('prompt').dispatchEvent(new Event('input'));
+  $('peBox').style.display = 'none';
+  log('已采纳优化后的提示词', 'ok');
+};
+
+async function runPe() {
+  const text = $('prompt').value.trim();
+  if (!text) return log('先在输入框写一句描述，再点优化', 'err');
+  if (peBusy) return;
+  peBusy = true;
+  const btn = $('peBtn');
+  const label = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = '优化中…';
+  try {
+    const r = await fetch('/api/optimize-prompt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: text,
+        model: cur.model,
+        llm: $('peModel').value || undefined,
+        resolution: cur.resolution,
+        ratio: cur.ratio,
+        duration: cur.duration,
+        taskType: cur.taskType,
+        hasFirstFrame: Boolean(frames.first),
+        hasLastFrame: Boolean(frames.last),
+        refImageCount: refImages.length,
+        refVideoCount: refVideos.length,
+        refAudioCount: refAudios.length,
+      }),
+    });
+    const j = await r.json();
+    if (!j.ok) throw new Error(j.error || `优化失败 HTTP ${r.status}`);
+    peResult = j;
+    $('peText').textContent = j.prompt;
+    $('peMeta').textContent = j.usage && j.usage.total_tokens ? `${j.model} · ${j.usage.total_tokens} tokens` : j.model;
+    $('peNotes').textContent = [j.analysis && `原提示词问题：${j.analysis}`, j.notes && `本次改动：${j.notes}`]
+      .filter(Boolean)
+      .join(' ｜ ');
+    $('peBox').style.display = 'block';
+    log('提示词已优化，点「采纳替换」写回输入框', 'ok');
+  } catch (e) {
+    log(`优化失败：${e.message}`, 'err');
+  } finally {
+    peBusy = false;
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
 
 /* ---------- 账户体检 ---------- */
 $('acctRefresh').onclick = loadAccount;
@@ -1506,7 +1692,8 @@ $('run').onclick = async () => {
   const body = {
     prompt: prompt || '',
     model: cur.model,
-    resolution: cur.resolution,
+    // 样片固定 480p：显式传 480p，避免把一个用不上的 1080p 塞进请求让人误以为按 1080p 出片
+    resolution: draftOn() && draftSupported() ? '480p' : cur.resolution,
     ratio: frames.first ? 'adaptive' : cur.ratio,
     duration: Number(cur.duration),
     generateAudio: $('genAudio').checked,
@@ -1585,7 +1772,7 @@ async function poll(id) {
           $('result').classList.add('on');
           $('player').src = '/api/file/' + encodeURIComponent(t.file);
           $('fileName').textContent = t.file;
-          $('mRes').textContent = t.resolution || cur.resolution;
+          $('mRes').textContent = t.draft ? '480p（样片）' : t.resolution || cur.resolution;
           $('mRatio').textContent = t.ratio || cur.ratio;
           $('mDur').textContent = (t.duration || cur.duration) + 's';
           $('mTok').textContent = t.tokens ? t.tokens.toLocaleString() : '—';
@@ -1596,6 +1783,7 @@ async function poll(id) {
         }
         lastTaskId = id;
         $('draftAction').style.display = t.draft ? 'block' : 'none';
+        if (t.draft) updateDraftActionHint(t.duration);
         if (t.lastFrameFile) {
           $('lastFrameBox').style.display = 'block';
           $('lastFrameImg').src = '/api/file/' + encodeURIComponent(t.lastFrameFile);
@@ -1710,7 +1898,7 @@ async function openCloudTask(it) {
   $('result').classList.add('on');
   $('player').src = url;
   $('fileName').textContent = it.id;
-  $('mRes').textContent = it.resolution || '—';
+  $('mRes').textContent = it.draft ? '480p（样片）' : it.resolution || '—';
   $('mRatio').textContent = it.ratio || '—';
   $('mDur').textContent = (it.duration ?? '—') + 's';
   $('mTok').textContent = local?.tokens ? local.tokens.toLocaleString() : '—';
@@ -1718,19 +1906,34 @@ async function openCloudTask(it) {
   $('download').href = url;
   lastTaskId = it.id;
   $('draftAction').style.display = it.draft ? 'block' : 'none';
+  if (it.draft) updateDraftActionHint(it.duration);
   $('lastFrameBox').style.display = 'none';
   log('载入任务 ' + it.id);
 }
 
 $('refreshTasks').onclick = () => loadTasks();
 
-/* 样片 → 正式片 */
+/* 样片 → 正式片
+ * 坑：平台复用 model/text/image_url/generate_audio/seed/ratio/duration/camera_fixed，
+ * 唯独不含 resolution —— 不显式传就按模型默认值出片（720p），白花两步的钱。
+ */
+function updateDraftActionHint(dur) {
+  const el = $('draftActionHint');
+  if (!el) return;
+  const m = modelOf(cur.model);
+  const secs = Number(dur) > 0 ? Number(dur) : cur.duration === -1 ? null : Number(cur.duration);
+  const per = m && m.pricePerSecond ? m.pricePerSecond[cur.resolution] : null;
+  const money = per && secs ? `，约 ¥${(Math.round(per * secs * 100) / 100).toFixed(2)}` : '';
+  el.textContent = `正式片按 ${cur.resolution} 出${money}；分辨率会显式传参（平台复用清单里没有这一项，不传会落回默认 720p）`;
+}
+
 $('makeFinal').onclick = async () => {
   if (!lastTaskId) return;
   const btn = $('makeFinal');
   btn.disabled = true;
   btn.textContent = '提交中…';
-  log(`用样片 ${lastTaskId} 出正式片（分辨率/时长等参数由平台复用）`);
+  const targetRes = cur.resolution;
+  log(`用样片 ${lastTaskId} 出正式片：分辨率显式传 ${targetRes}（时长/画幅/种子等由平台复用）`);
   try {
     const res = await (await fetch('/api/video', {
       method: 'POST',
@@ -1738,6 +1941,7 @@ $('makeFinal').onclick = async () => {
       body: JSON.stringify({
         model: cur.model,
         draftFrom: lastTaskId,
+        resolution: targetRes,
         generateAudio: $('genAudio').checked,
         returnLastFrame: $('advLastFrame').checked,
         callbackUrl: $('advCallback').value.trim() || undefined,

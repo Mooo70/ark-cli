@@ -185,3 +185,70 @@ export function estimateImageCost(model, count = 1) {
   if (!rate) return null;
   return Math.round(rate * count * 100) / 100;
 }
+
+/* ---------------- 对话模型（提示词优化用） ----------------
+ * 只用于 `ark prompt` 与网页「优化提示词」按钮，不参与出片。
+ * 接口：POST /chat/completions（OpenAI 兼容），与视频/生图完全不同的链路。
+ * ID 采集自官方「模型列表」（docs.volcengine.com/docs/82379/1330310，2026-11）。
+ * 价格：官方按 token 计费，未在此硬编码 —— pricePerMillion 为 null 即「以官网为准」。
+ * 注意：ID 存在 ≠ 已开通。未开通时接口返回 404 ModelNotOpen，需去控制台开通。
+ *
+ * thinkingOptional 是实测出来的行为，不是猜的（2026-11-12 实测）：
+ *   2.1-pro 传 thinking:{type:disabled} 会返回 404 ModelNotOpen（错误码误导，实际是「该模型不允许关思考」）；
+ *           不传则正常。所以这里必须是 false —— 显式关思考反而让用户以为没开通。
+ *   2.0-mini / 2.0-lite 传不传都正常，关掉更省 token，所以 true。
+ */
+export const LLM_MODELS = {
+  'doubao-seed-2.1-pro': {
+    id: 'doubao-seed-2-1-pro-260915',
+    label: 'Doubao-Seed-2.1-pro',
+    thinkingOptional: false,
+    pricePerMillion: null,
+  },
+  'doubao-seed-2.1-lite': {
+    id: 'doubao-seed-2-1-lite-260915',
+    label: 'Doubao-Seed-2.1-lite',
+    thinkingOptional: true,
+    pricePerMillion: null,
+  },
+  'doubao-seed-2.1-turbo': {
+    id: 'doubao-seed-2-1-turbo-260628',
+    label: 'Doubao-Seed-2.1-turbo',
+    thinkingOptional: true,
+    pricePerMillion: null,
+  },
+  'doubao-seed-2.0-lite': {
+    id: 'doubao-seed-2-0-lite-260428',
+    label: 'Doubao-Seed-2.0-lite',
+    thinkingOptional: true,
+    pricePerMillion: null,
+  },
+  'doubao-seed-2.0-mini': {
+    id: 'doubao-seed-2-0-mini-260428',
+    label: 'Doubao-Seed-2.0-mini（最省）',
+    thinkingOptional: true,
+    pricePerMillion: null,
+  },
+};
+
+export const DEFAULT_LLM_MODEL = 'doubao-seed-2.1-pro';
+
+/** 提示词优化是「够用就行」的活，默认挑便宜的那个；改默认不影响出片。 */
+export const CHEAPEST_LLM_MODEL = 'doubao-seed-2.0-mini';
+
+/** 接受别名（2.1-pro / pro / seed-2.1-pro / 完整 model id）。未知名透传给服务端校验。 */
+export function resolveLlmModel(input) {
+  if (!input) return { key: DEFAULT_LLM_MODEL, ...LLM_MODELS[DEFAULT_LLM_MODEL] };
+  const raw = String(input).trim().toLowerCase();
+  if (LLM_MODELS[raw]) return { key: raw, ...LLM_MODELS[raw] };
+  const squeezed = raw.replace(/[\s._-]/g, '');
+  for (const [key, m] of Object.entries(LLM_MODELS)) {
+    if (key.replace(/[\s._-]/g, '') === squeezed) return { key, ...m };
+    if (m.id.toLowerCase() === raw) return { key, ...m };
+    if (key.replace('doubao-seed-', '').replace(/[\s._-]/g, '') === squeezed) return { key, ...m };
+    // 短别名：lite / pro / turbo（按表内顺序取第一个匹配，2.1 优先于 2.0）
+    if (raw.length >= 3 && key.endsWith(`-${raw}`)) return { key, ...m };
+  }
+  return { key: 'custom', id: String(input).trim(), label: String(input).trim(), thinkingOptional: false, pricePerMillion: null };
+}
+
