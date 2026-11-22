@@ -56,7 +56,9 @@
     display: flex; align-items: center; gap: 10px;
     padding: 0 12px; background: var(--panel);
     border-bottom: 1px solid var(--line);
+    overflow-x: auto; overflow-y: hidden;
   }
+  #topbar button, #topbar .brand, #topbar .sep, #topbar .hint, #topbar .zoomlabel { flex: none; white-space: nowrap; }
   #topbar .brand { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   #topbar .brand .dot {
     width: 22px; height: 22px; border-radius: 6px;
@@ -64,10 +66,11 @@
     display: grid; place-items: center; font-size: 11px; color: #fff;
   }
   #docName {
-    width: 150px; background: transparent; border: 1px solid transparent;
+    width: 130px; flex: none; background: transparent; border: 1px solid transparent;
     border-radius: 4px; padding: 3px 6px; font-size: 13px; color: var(--text);
   }
   #docName:hover, #docName:focus { border-color: var(--line-2); background: #0d0f14; }
+  #topbar .topselect { width: 130px; flex: none; padding: 3px 6px; }
   .sep { width: 1px; height: 20px; background: var(--line-2); }
   .spacer { flex: 1; }
   .hint { color: var(--dim); font-size: 11px; }
@@ -114,7 +117,9 @@
     background: var(--panel); border: 1px solid var(--line-2);
     border-radius: 9px; box-shadow: 0 6px 22px rgba(0,0,0,.35);
     display: flex; flex-direction: column;
+    z-index: 3;
   }
+  .node.collapsed { min-height: 0; }
   .node.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 8px 26px rgba(0,0,0,.45); }
   .node-head {
     display: flex; align-items: center; gap: 7px;
@@ -182,6 +187,31 @@
   .node video { width: 100%; border-radius: 6px; background: #000; display: block; }
   .kv { display: flex; gap: 6px; font-size: 10px; color: var(--dim); flex-wrap: wrap; }
   .kv b { color: var(--muted); font-weight: 500; }
+  .versions { display: flex; gap: 4px; align-items: center; overflow-x: auto; padding-bottom: 1px; }
+  .version {
+    flex: none; padding: 2px 6px; border: 1px solid var(--line-2); border-radius: 4px;
+    color: var(--dim); font-size: 10px; cursor: pointer; background: #0d0f14;
+  }
+  .version:hover { border-color: var(--muted); }
+  .version.on { color: var(--text); border-color: var(--accent); background: var(--accent-dim); }
+  .version.running { color: var(--warn); }
+  .version.err { color: var(--err); }
+  .taskid { user-select: text; cursor: text; }
+
+  /* ---------- 分组 ---------- */
+  #groups { position: absolute; left: 0; top: 0; z-index: 1; }
+  .group-box {
+    position: absolute; border: 1px dashed #3a4668; border-radius: 12px;
+    background: rgba(43,58,107,.08); pointer-events: auto; min-width: 180px; min-height: 48px;
+  }
+  .group-box .ghead {
+    display: flex; align-items: center; gap: 6px; padding: 5px 8px;
+    color: var(--muted); font-size: 11px; background: rgba(18,20,26,.88);
+    border-radius: 11px 11px 0 0; border-bottom: 1px dashed #3a4668;
+  }
+  .group-box .gname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .group-box .gmini { padding: 0 5px; font-size: 10px; background: transparent; border-color: transparent; }
+  .group-box.collapsed { background: rgba(43,58,107,.2); }
 
   /* ---------- 属性面板 ---------- */
   #inspector {
@@ -239,6 +269,16 @@
   .modal .item .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .modal .item .mt { font-size: 10px; color: var(--dim); }
   .modal .acts { display: flex; gap: 8px; justify-content: flex-end; }
+  .modal.wide { width: min(860px, 88vw); }
+  .assettools { display:grid;grid-template-columns:1fr 130px auto;gap:7px }
+  .assetgrid, .versiongrid { display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;overflow:auto }
+  .assetcard, .versioncard { border:1px solid var(--line);border-radius:8px;padding:9px;background:#0d0f14;min-width:0 }
+  .assetcard img, .assetcard video, .versioncard img, .versioncard video { width:100%;max-height:180px;object-fit:contain;background:#07080b;border-radius:6px }
+  .assetcard .nm, .versioncard .nm { font-size:11px;font-weight:600;margin:5px 0;word-break:break-all }
+  .assetcard .mt, .versioncard .mt { font-size:10px;color:var(--dim);word-break:break-all }
+  .assetcard .acts, .versioncard .acts { justify-content:flex-start;margin-top:7px;flex-wrap:wrap }
+  .skillrow { display:flex;gap:5px;flex-wrap:wrap;margin-top:5px }
+  .skillrow button { font-size:10px;padding:3px 6px }
 
   .ctxmenu {
     position: absolute; background: var(--panel); border: 1px solid var(--line-2);
@@ -257,6 +297,12 @@
   <header id="topbar">
     <div class="brand"><div class="dot">ark</div></div>
     <input id="docName" type="text" value="未命名" spellcheck="false" />
+    <select id="projectSelectCanvas" class="topselect" title="当前项目"></select>
+    <button id="btnAssets">资产库</button>
+    <button id="btnWorkflows">工作流</button>
+    <div class="sep"></div>
+    <button id="btnUndo" disabled title="Ctrl+Z">↶ 撤销</button>
+    <button id="btnRedo" disabled title="Ctrl+Y">↷ 重做</button>
     <div class="sep"></div>
     <button id="btnSave" class="primary">保存</button>
     <button id="btnOpen">打开</button>
@@ -266,6 +312,11 @@
     <button id="btnAddImage">+ 生图</button>
     <button id="btnAddVideo">+ 视频</button>
     <button id="btnAddNote">+ 便签</button>
+    <div class="sep"></div>
+    <button id="btnDuplicate" title="Ctrl+D">复制</button>
+    <button id="btnBranch" title="复制选中节点及其下游">复制分支</button>
+    <button id="btnGroup" title="将选中节点打组；已在同组则解组">分组</button>
+    <button id="btnArrange">自动排列</button>
     <div class="sep"></div>
     <button id="btnExport">导出 JSON</button>
     <div class="spacer"></div>
@@ -280,6 +331,7 @@
   <main id="stage">
     <div id="viewport">
       <div id="world">
+        <div id="groups"></div>
         <svg id="edges"></svg>
         <!-- nodes -->
       </div>
@@ -313,6 +365,7 @@
 
 const viewport = document.getElementById('viewport');
 const world = document.getElementById('world');
+const groupsLayer = document.getElementById('groups');
 const svg = document.getElementById('edges');
 const inspector = document.getElementById('inspector');
 const ibody = document.getElementById('ibody');
@@ -324,20 +377,142 @@ const S = {
   sel: new Set(),         // 选中节点 id
   selEdge: null,          // 选中连线 id
   els: new Map(),         // id -> DOM
+  groupEls: new Map(),    // id -> DOM
   drag: null,             // 拖拽上下文
   link: null,             // 连线上下文
   dirty: false,
+  undo: [],
+  redo: [],
+  polling: new Set(),
+  autoTimer: null,
+  autoSavedAt: null,
+  editBefore: null,
+  projects: [],
+  assets: [],
+  projectId: localStorage.getItem('ark.activeProject.v1') || 'default',
 };
 
 const NODE_W = { text: 260, image: 300, video: 320, note: 200 };
 const KIND_LABEL = { text: '文本', image: '生图', video: '视频', note: '便签' };
-const ROLE_LABEL = { first_frame: '首帧', last_frame: '尾帧', reference_image: '参考图', prompt: '提示词', video: '素材' };
+const ROLE_LABEL = { first_frame: '首帧', last_frame: '尾帧', reference_image: '参考图', prompt: '提示词', video: '素材', note: '便签（不输入）' };
 
 let uidCounter = 0;
 const uid = (p) => `${p}${Date.now().toString(36).slice(-4)}${(uidCounter++).toString(36)}`;
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const AUTO_KEY = 'ark.canvas.autosave.v2';
+const HISTORY_LIMIT = 50;
+const ACTIVE_PROVIDER = 'volcengine';
+const SKILL_TEXT = {
+  storyboard: '分镜规划：\n镜头1｜景别：｜主体：｜动作：｜运镜：｜声音：\n镜头2｜景别：｜主体：｜动作：｜运镜：｜声音：',
+  character: '角色三视图：@角色，正面、侧面、背面，同一服装、发型与面部特征，纯色背景。',
+  green: '绿幕素材：主体边缘清晰，均匀纯绿色背景，无绿色反光，固定机位。',
+  continuity: '连续镜头：沿用上一镜头尾帧，保持@角色与@场景一致，动作、光线与机位连续。',
+};
+
+function clone(v) { return JSON.parse(JSON.stringify(v)); }
+
+function attemptList(d) { return Array.isArray(d && d.versions) ? d.versions : []; }
+
+function activeAttempt(d) {
+  const list = attemptList(d);
+  if (!list.length) return null;
+  const i = clamp(Number.isInteger(d.activeVersion) ? d.activeVersion : list.length - 1, 0, list.length - 1);
+  return list[i] || null;
+}
+
+function runtimeStatus(d) {
+  const list = attemptList(d);
+  if (list.some((v) => v && v.status === 'running')) return 'running';
+  const v = activeAttempt(d);
+  return (v && v.status) || d.status || 'idle';
+}
+
+function snapshotString() {
+  return JSON.stringify(serialize());
+}
+
+function pushUndoString(s) {
+  if (!s) return;
+  if (S.undo[S.undo.length - 1] === s) return;
+  S.undo.push(s);
+  if (S.undo.length > HISTORY_LIMIT) S.undo.shift();
+  S.redo.length = 0;
+  updateHistoryButtons();
+}
+
+function checkpoint() {
+  if (!S.doc) return;
+  pushUndoString(snapshotString());
+}
+
+function finishTrackedEdit() {
+  if (!S.editBefore) return;
+  if (S.editBefore !== snapshotString()) pushUndoString(S.editBefore);
+  S.editBefore = null;
+}
+
+function updateHistoryButtons() {
+  const u = document.getElementById('btnUndo');
+  const r = document.getElementById('btnRedo');
+  if (u) u.disabled = !S.undo.length;
+  if (r) r.disabled = !S.redo.length;
+}
+
+function applyHistoryDoc(raw, label) {
+  let doc;
+  try { doc = JSON.parse(raw); } catch { return; }
+  adoptDoc(doc, { keepHistory: true, dirty: true, resume: false });
+  scheduleAutoSave();
+  msg(label);
+}
+
+function undo() {
+  finishTrackedEdit();
+  const prev = S.undo.pop();
+  if (!prev) return;
+  S.redo.push(snapshotString());
+  applyHistoryDoc(prev, '已撤销');
+  updateHistoryButtons();
+}
+
+function redo() {
+  finishTrackedEdit();
+  const next = S.redo.pop();
+  if (!next) return;
+  S.undo.push(snapshotString());
+  applyHistoryDoc(next, '已重做');
+  updateHistoryButtons();
+}
+
+function scheduleAutoSave() {
+  clearTimeout(S.autoTimer);
+  S.autoTimer = setTimeout(persistAutoSave, 500);
+}
+
+function persistAutoSave() {
+  if (!S.doc) return;
+  try {
+    const savedAt = new Date().toISOString();
+    localStorage.setItem(AUTO_KEY, JSON.stringify({ savedAt, dirty: S.dirty, doc: serialize() }));
+    S.autoSavedAt = savedAt;
+    updateStatus();
+  } catch (err) {
+    msg('自动保存失败：' + err.message, 'err');
+  }
+}
+
+function markDirty() {
+  S.dirty = true;
+  scheduleAutoSave();
+}
+
+function formatClock(iso) {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleTimeString('zh-CN', { hour12: false }); }
+  catch { return ''; }
+}
 
 function msg(text, kind) {
   statusMsg.textContent = text || '';
@@ -345,11 +520,11 @@ function msg(text, kind) {
 }
 
 function newNode(type, x, y) {
-  const d = { id: uid('n_'), type, x, y, w: NODE_W[type] || 280, data: {} };
+  const d = { id: uid('n_'), type, x, y, w: NODE_W[type] || 280, collapsed: false, data: {} };
   if (type === 'text') d.data = { text: '' };
   if (type === 'note') d.data = { text: '' };
-  if (type === 'image') d.data = { prompt: '', model: null, size: null, count: 1, status: 'idle', files: [], picked: 0, error: null, cost: null, elapsed: null };
-  if (type === 'video') d.data = { prompt: '', model: null, resolution: null, ratio: '16:9', duration: 5, status: 'idle', taskId: null, taskStatus: null, file: null, lastFrame: null, error: null, estimate: null, startAt: null };
+  if (type === 'image') d.data = { provider: ACTIVE_PROVIDER, prompt: '', model: null, size: null, count: 1, status: 'idle', versions: [], activeVersion: -1 };
+  if (type === 'video') d.data = { provider: ACTIVE_PROVIDER, prompt: '', model: null, resolution: null, ratio: '16:9', duration: 5, status: 'idle', versions: [], activeVersion: -1 };
   return d;
 }
 
@@ -382,11 +557,66 @@ function setZoom(z, cx, cy) {
   v.x = px - wx * nz;
   v.y = py - wy * nz;
   applyView();
-  S.dirty = true;
+  markDirty();
 }
 
 /* ---------------- 渲染 ---------------- */
+function groupBounds(g) {
+  const nodes = (g.nodeIds || []).map((id) => S.doc.nodes.find((n) => n.id === id)).filter(Boolean);
+  if (!nodes.length) return { x: g.x || 0, y: g.y || 0, w: 220, h: 50 };
+  if (g.collapsed) return { x: g.x ?? nodes[0].x, y: g.y ?? nodes[0].y, w: 220, h: 50 };
+  const xs = nodes.map((n) => n.x);
+  const ys = nodes.map((n) => n.y);
+  const xe = nodes.map((n) => n.x + (n.w || NODE_W[n.type] || 280));
+  const ye = nodes.map((n) => {
+    const el = S.els.get(n.id);
+    return n.y + (el && el.offsetHeight ? el.offsetHeight : 190);
+  });
+  return {
+    x: Math.min(...xs) - 24,
+    y: Math.min(...ys) - 36,
+    w: Math.max(...xe) - Math.min(...xs) + 48,
+    h: Math.max(...ye) - Math.min(...ys) + 60,
+  };
+}
+
+function hiddenByGroups() {
+  const out = new Set();
+  for (const g of S.doc.groups || []) if (g.collapsed) for (const id of g.nodeIds || []) out.add(id);
+  return out;
+}
+
+function renderGroups() {
+  const groups = S.doc.groups || [];
+  groupsLayer.innerHTML = groups.map((g) => {
+    const b = groupBounds(g);
+    g.x = b.x; g.y = b.y;
+    const count = (g.nodeIds || []).filter((id) => S.doc.nodes.some((n) => n.id === id)).length;
+    return `<div class="group-box ${g.collapsed ? 'collapsed' : ''}" data-gid="${esc(g.id)}" style="left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px">
+      <div class="ghead"><span class="gname">${esc(g.name || '分组')} · ${count} 节点</span>
+      <button class="gmini gtoggle" title="${g.collapsed ? '展开' : '折叠'}">${g.collapsed ? '展开' : '折叠'}</button>
+      <button class="gmini gremove" title="解组">解组</button></div></div>`;
+  }).join('');
+  groupsLayer.querySelectorAll('.group-box').forEach((el) => {
+    const g = groups.find((x) => x.id === el.dataset.gid);
+    if (!g) return;
+    el.querySelector('.gtoggle').onclick = () => {
+      checkpoint();
+      if (!g.collapsed) { const b = groupBounds(g); g.x = b.x; g.y = b.y; }
+      g.collapsed = !g.collapsed;
+      markDirty(); render();
+    };
+    el.querySelector('.gremove').onclick = () => {
+      checkpoint();
+      S.doc.groups = groups.filter((x) => x.id !== g.id);
+      markDirty(); render();
+    };
+  });
+}
+
 function render() {
+  renderGroups();
+  const hidden = hiddenByGroups();
   // 节点
   const alive = new Set();
   for (const n of S.doc.nodes) {
@@ -402,29 +632,42 @@ function render() {
     el.style.left = n.x + 'px';
     el.style.top = n.y + 'px';
     el.style.width = (n.w || NODE_W[n.type] || 280) + 'px';
+    el.style.display = hidden.has(n.id) ? 'none' : '';
     el.classList.toggle('sel', S.sel.has(n.id));
+    el.classList.toggle('collapsed', Boolean(n.collapsed));
     el.innerHTML = nodeHTML(n);
   }
   for (const [id, el] of S.els) {
     if (!alive.has(id)) { el.remove(); S.els.delete(id); }
   }
   bindNodeEvents();
+  renderGroups();
   updateEdges();
   updateStatus();
 }
 
 function nodeHTML(n) {
   const d = n.data || {};
-  const st = d.status || 'idle';
+  const st = runtimeStatus(d);
+  const list = attemptList(d);
+  const activeIndex = list.length ? clamp(Number.isInteger(d.activeVersion) ? d.activeVersion : list.length - 1, 0, list.length - 1) : -1;
+  const attempt = activeAttempt(d);
   const title = (d.prompt || d.text || '').trim().slice(0, 26) || KIND_LABEL[n.type];
   const head = `
     <div class="node-head">
       <span class="st ${st}"></span>
       <span class="kind">${KIND_LABEL[n.type]}</span>
       <span class="title">${esc(title)}</span>
-      ${n.type === 'image' || n.type === 'video' ? `<button class="mini act-run" title="运行本节点">运行</button>` : ''}
+      ${n.type === 'image' || n.type === 'video' ? `<button class="mini act-run" title="${st === 'err' ? '重试本节点' : '运行本节点'}">${st === 'err' ? '重试' : '运行'}</button>` : ''}
+      <button class="mini act-collapse" title="${n.collapsed ? '展开节点' : '折叠节点'}">${n.collapsed ? '展开' : '—'}</button>
       <button class="mini act-del" title="删除节点">×</button>
     </div>`;
+
+  if (n.collapsed) return head + `<div class="port in" data-port="in"></div><div class="port out" data-port="out"></div>`;
+
+  const versions = list.length ? `<div class="versions"><span class="hint">版本</span>${list.map((v, i) =>
+    `<span class="version ${i === activeIndex ? 'on' : ''} ${v.status || ''}" data-ver="${i}" title="${esc(v.taskId || v.error || '')}">V${i + 1}</span>`
+  ).join('')}</div>` : '';
 
   let body = '';
   if (n.type === 'text') {
@@ -438,23 +681,29 @@ function nodeHTML(n) {
   } else if (n.type === 'image') {
     const models = S.state ? S.state.imageModels : [];
     const m = models.find((x) => x.key === d.model) || models[0];
-    const files = d.files || [];
+    const files = (attempt && attempt.files) || d.files || [];
+    const picked = attempt ? (attempt.picked || 0) : (d.picked || 0);
+    const error = (attempt && attempt.error) || d.error;
+    const cost = attempt && attempt.cost != null ? attempt.cost : d.cost;
+    const elapsed = attempt && attempt.elapsed != null ? attempt.elapsed : d.elapsed;
     body = `<div class="node-body">
       <textarea class="f-prompt" placeholder="画面描述">${esc(d.prompt)}</textarea>
       <div class="row">
-        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
+        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
         <select class="f-size fixed" style="width:74px">${(m ? m.sizes : []).map((s) => `<option value="${s}"${d.size === s || (!d.size && (m ? m.sizes.indexOf(s) : 0) === 0) ? ' selected' : ''}>${s}</option>`).join('')}</select>
         <select class="f-count fixed" style="width:52px">${[1, 2, 3, 4].map((c) => `<option value="${c}"${(d.count || 1) === c ? ' selected' : ''}>${c}张</option>`).join('')}</select>
       </div>
+      ${versions}
       ${files.length ? `<div class="thumbs">${files.map((f, i) => `
-        <div class="thumb ${i === (d.picked || 0) ? 'on' : ''}" data-i="${i}">
+        <div class="thumb ${i === picked ? 'on' : ''}" data-i="${i}">
           <img src="${esc(f.localUrl)}" alt="" loading="lazy" />
-          ${i === (d.picked || 0) ? '<span class="tag">主图</span>' : ''}
+          ${i === picked ? '<span class="tag">主图</span>' : ''}
         </div>`).join('')}</div>` : ''}
-      ${d.error ? `<div class="errbar">${esc(d.error)}</div>` : ''}
+      ${error ? `<div class="errbar">${esc(error)}</div>` : ''}
       <div class="kv">
-        ${d.cost != null ? `<span><b>¥${d.cost}</b></span>` : ''}
-        ${d.elapsed != null ? `<span>${(d.elapsed / 1000).toFixed(1)}s</span>` : ''}
+        ${cost != null ? `<span><b>¥${cost}</b></span>` : ''}
+        ${elapsed != null ? `<span>${(elapsed / 1000).toFixed(1)}s</span>` : ''}
+        ${list.length ? `<span>${list.length} 个版本</span>` : ''}
         ${st === 'running' ? '<span>生成中…</span>' : ''}
       </div>
     </div>`;
@@ -466,20 +715,31 @@ function nodeHTML(n) {
     const dur = Number(d.duration) || 5;
     const rate = rates[res];
     const est = rate ? (rate * dur).toFixed(2) : null;
+    const file = (attempt && attempt.file) || d.file;
+    const lastFrame = (attempt && attempt.lastFrame) || d.lastFrame;
+    const error = (attempt && attempt.error) || d.error;
+    const taskId = (attempt && attempt.taskId) || d.taskId;
+    const taskStatus = (attempt && attempt.taskStatus) || d.taskStatus;
+    const startAt = (attempt && attempt.startAt) || d.startAt;
+    const elapsed = attempt && attempt.elapsed != null ? attempt.elapsed : (startAt ? Date.now() - startAt : null);
     body = `<div class="node-body">
       <textarea class="f-prompt" placeholder="镜头描述 / 动作 / 运镜">${esc(d.prompt)}</textarea>
       <div class="row">
-        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
+        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
         <input class="f-duration fixed" type="number" style="width:54px" min="${m && m.duration ? m.duration.min : 4}" max="${m && m.duration ? m.duration.max : 30}" value="${dur}" title="时长（秒）" />
       </div>
       <div class="chips">${(m ? m.resolutions : []).map((r) => `
         <span class="chip ${r === res ? 'on' : ''}" data-res="${r}">${r}${rates[r] ? `<span class="p">¥${rates[r]}/s</span>` : ''}</span>`).join('')}</div>
-      ${d.file ? `<video src="${esc(d.file)}" controls preload="metadata"></video>` : ''}
-      ${d.lastFrame ? `<div class="thumbs" style="grid-template-columns:1fr"><div class="thumb on"><img src="${esc(d.lastFrame)}" alt="" /><span class="tag">尾帧</span></div></div>` : ''}
-      ${d.error ? `<div class="errbar">${esc(d.error)}</div>` : ''}
+      ${versions}
+      ${file ? `<video src="${esc(file)}" controls preload="metadata"></video>` : ''}
+      ${lastFrame ? `<div class="thumbs" style="grid-template-columns:1fr"><div class="thumb on"><img src="${esc(lastFrame)}" alt="" /><span class="tag">尾帧</span></div></div>` : ''}
+      ${error ? `<div class="errbar">${esc(error)}</div>` : ''}
       <div class="kv">
         ${est ? `<span>预计 <b>¥${est}</b></span>` : '<span>价格以官网为准</span>'}
-        ${st === 'running' ? `<span>${esc(d.taskStatus || '提交中')} · ${d.startAt ? Math.round((Date.now() - d.startAt) / 1000) + 's' : ''}</span>` : ''}
+        ${taskId ? `<span class="taskid mono" title="${esc(taskId)}">${esc(taskId.slice(0, 12))}…</span>` : ''}
+        ${taskStatus ? `<span>${esc(taskStatus)}</span>` : ''}
+        ${elapsed != null ? `<span>${Math.round(elapsed / 1000)}s</span>` : ''}
+        ${list.length ? `<span>${list.length} 个版本</span>` : ''}
       </div>
     </div>`;
   }
@@ -512,17 +772,28 @@ function bindNodeEvents() {
       const t = e.target;
       if (t.closest('.act-del')) { deleteNode(n.id); return; }
       if (t.closest('.act-run')) { runNode(n.id); return; }
+      if (t.closest('.act-collapse')) {
+        checkpoint(); n.collapsed = !n.collapsed; markDirty(); render(); return;
+      }
+      const ver = t.closest('.version[data-ver]');
+      if (ver) {
+        checkpoint(); n.data.activeVersion = Number(ver.dataset.ver); markDirty(); render(); renderInspector(); return;
+      }
       const thumb = t.closest('.thumb[data-i]');
       if (thumb) {
-        n.data.picked = Number(thumb.dataset.i) || 0;
-        S.dirty = true;
+        checkpoint();
+        const attempt = activeAttempt(n.data);
+        if (attempt) attempt.picked = Number(thumb.dataset.i) || 0;
+        else n.data.picked = Number(thumb.dataset.i) || 0;
+        markDirty();
         render();
         return;
       }
       const chip = t.closest('.chip[data-res]');
       if (chip) {
+        checkpoint();
         n.data.resolution = chip.dataset.res;
-        S.dirty = true;
+        markDirty();
         render();
         return;
       }
@@ -533,7 +804,7 @@ function bindNodeEvents() {
       if (t.classList.contains('f-prompt')) n.data.prompt = t.value;
       else if (t.tagName === 'TEXTAREA') n.data.text = t.value;
       else return;
-      S.dirty = true;
+      markDirty();
       updateStatus();
       const titleEl = el.querySelector('.node-head .title');
       if (titleEl) titleEl.textContent = (t.value || '').trim().slice(0, 26) || KIND_LABEL[n.type];
@@ -547,15 +818,15 @@ function bindNodeEvents() {
         const m = list.find((x) => x.key === t.value);
         if (n.type === 'image') n.data.size = m && m.sizes ? m.sizes[0] : null;
         if (n.type === 'video') n.data.resolution = m && m.resolutions ? m.resolutions[0] : null;
-        S.dirty = true;
+        markDirty();
         render();
         return;
       }
-      if (t.classList.contains('f-size')) { n.data.size = t.value; S.dirty = true; return; }
-      if (t.classList.contains('f-count')) { n.data.count = Number(t.value) || 1; S.dirty = true; return; }
+      if (t.classList.contains('f-size')) { n.data.size = t.value; markDirty(); return; }
+      if (t.classList.contains('f-count')) { n.data.count = Number(t.value) || 1; markDirty(); return; }
       if (t.classList.contains('f-duration')) {
         n.data.duration = Number(t.value) || 5;
-        S.dirty = true;
+        markDirty();
         render();
         return;
       }
@@ -578,11 +849,12 @@ function edgePath(a, b) {
 
 function updateEdges() {
   const byId = new Map(S.doc.nodes.map((n) => [n.id, n]));
+  const hidden = hiddenByGroups();
   const parts = [];
   for (const e of S.doc.edges) {
     const from = byId.get(e.from);
     const to = byId.get(e.to);
-    if (!from || !to) continue;
+    if (!from || !to || hidden.has(from.id) || hidden.has(to.id)) continue;
     const a = portPos(from, 'out');
     const b = portPos(to, 'in');
     const d = edgePath(a, b);
@@ -636,6 +908,7 @@ function startDrag(id, e) {
     origin: new Map(S.doc.nodes.filter((x) => S.sel.has(x.id) || x.id === id).map((x) => [x.id, { x: x.x, y: x.y }])),
     startWorld: start,
   };
+  S.dragBefore = snapshotString();
   e.preventDefault();
 }
 
@@ -659,6 +932,7 @@ viewport.addEventListener('mousedown', (e) => {
 function startLink(id, e) {
   const n = S.doc.nodes.find((x) => x.id === id);
   if (!n) return;
+  if (n.type === 'note') { msg('便签只用于画布备注，不会进入生成输入', 'err'); return; }
   const p = portPos(n, 'out');
   S.link = { from: id, x1: p.x, y1: p.y, temp: null, hot: null };
 }
@@ -689,6 +963,7 @@ window.addEventListener('mousemove', (e) => {
   if (S.drag.kind === 'pan') {
     view().x = S.drag.vx + (e.clientX - S.drag.sx);
     view().y = S.drag.vy + (e.clientY - S.drag.sy);
+    S.drag.moved = Math.abs(e.clientX - S.drag.sx) > 1 || Math.abs(e.clientY - S.drag.sy) > 1;
     applyView();
     return;
   }
@@ -723,8 +998,9 @@ window.addEventListener('mouseup', (e) => {
       if (!exists) {
         const toNode = S.doc.nodes.find((x) => x.id === target);
         const role = defaultRole(S.doc.nodes.find((x) => x.id === from), toNode);
+        checkpoint();
         S.doc.edges.push({ id: uid('e_'), from, to: target, role });
-        S.dirty = true;
+        markDirty();
         msg('已连线：' + (ROLE_LABEL[role] || role));
       }
     }
@@ -735,15 +1011,23 @@ window.addEventListener('mouseup', (e) => {
 
   if (S.drag) {
     const moved = S.drag.moved;
+    const kind = S.drag.kind;
     S.drag = null;
-    if (moved) { S.dirty = true; renderInspector(); }
+    if (moved && kind === 'node') {
+      if (S.dragBefore) pushUndoString(S.dragBefore);
+      markDirty(); renderInspector(); updateStatus();
+    } else if (moved && kind === 'pan') {
+      markDirty(); updateStatus();
+    }
+    S.dragBefore = null;
   }
 });
 
 /** 默认连线语义：文本→提示词，图→视频默认首帧，图→图默认参考图。 */
 function defaultRole(from, to) {
   if (!from || !to) return 'prompt';
-  if (from.type === 'text' || from.type === 'note') return 'prompt';
+  if (from.type === 'text') return 'prompt';
+  if (from.type === 'note') return 'note';
   if (from.type === 'image' && to.type === 'video') return 'first_frame';
   if (from.type === 'image' && to.type === 'image') return 'reference_image';
   if (from.type === 'video' && to.type === 'video') return 'video';
@@ -777,11 +1061,30 @@ function renderInspector() {
   rows.push(`<div class="field"><label>位置</label><div class="row"><input id="iX" type="number" value="${Math.round(n.x)}" /><input id="iY" type="number" value="${Math.round(n.y)}" /></div></div>`);
 
   if (n.type === 'text' || n.type === 'note') {
-    rows.push(`<div class="field"><label>内容</label><textarea id="iText" style="min-height:160px">${esc(d.text)}</textarea><div class="sub">连到生成节点时，这段文字会拼到该节点 prompt 前面。</div></div>`);
+    const helper = n.type === 'note'
+      ? '便签只保存在画布中，不参与生成输入。'
+      : '连到生成节点时，这段文字会拼到该节点 prompt 前面。';
+    rows.push(`<div class="field"><label>内容</label><textarea id="iText" style="min-height:160px">${esc(d.text)}</textarea><div class="sub">${helper}</div></div>`);
   }
 
   if (n.type === 'image' || n.type === 'video') {
-    rows.push(`<div class="field"><label>提示词</label><textarea id="iPrompt" style="min-height:120px">${esc(d.prompt)}</textarea></div>`);
+    rows.push(`<div class="field"><label>提示词</label><textarea id="iPrompt" style="min-height:120px">${esc(d.prompt)}</textarea><div class="skillrow"><button data-skill="storyboard">/创作分镜</button><button data-skill="character">/角色三视图</button><button data-skill="green">/绿幕</button><button data-skill="continuity">/连续镜头</button><span class="sub">可从资产库插入 @引用</span></div></div>`);
+    const versions = attemptList(d);
+    if (versions.length) {
+      rows.push(`<div class="field"><label>生成版本（${versions.length}）</label><div class="chips">${versions.map((v, i) =>
+        `<span class="chip ${i === d.activeVersion ? 'on' : ''}" data-iver="${i}" title="${esc(v.taskId || v.error || '')}">V${i + 1} · ${v.status === 'ok' ? '成功' : v.status === 'running' ? '生成中' : v.status === 'err' ? '失败' : v.status}</span>`
+      ).join('')}</div></div>`);
+      if (versions.length > 1) rows.push('<div class="field"><button id="btnCompareVersions" style="width:100%">并排比较全部版本</button></div>');
+      const av = activeAttempt(d);
+      if (av) rows.push(`<div class="field"><label>当前版本详情</label><div class="kv">
+        ${av.taskId ? `<span class="mono taskid">${esc(av.taskId)}</span>` : ''}
+        ${av.taskStatus ? `<span>状态 <b>${esc(av.taskStatus)}</b></span>` : ''}
+        ${av.cost != null ? `<span>费用 <b>¥${av.cost}</b></span>` : ''}
+        ${av.estimate ? `<span>预估费用 <b>${esc(av.estimate)}</b></span>` : ''}
+        ${av.elapsed != null ? `<span>耗时 <b>${(av.elapsed / 1000).toFixed(1)}s</b></span>` : ''}
+        ${av.error ? `<span style="color:var(--err)">${esc(av.error)}</span>` : ''}
+      </div></div>`);
+    }
     const ups = S.doc.edges.filter((e) => e.to === n.id);
     if (ups.length) {
       rows.push(`<div class="field"><label>上游输入（${ups.length}）</label><div class="list" style="display:flex;flex-direction:column;gap:3px">${ups.map((e) => {
@@ -796,15 +1099,30 @@ function renderInspector() {
     }
   }
 
+  rows.push(`<div class="field"><div class="row"><button id="btnCopyNode" style="flex:1">复制节点</button>${n.type === 'image' || n.type === 'video' ? '<button id="btnRetryNode" style="flex:1">生成新版本</button><button id="btnBatchNode" style="flex:1">批量生成</button>' : ''}<button id="btnCollapseNode" style="flex:1">${n.collapsed ? '展开' : '折叠'}</button></div></div>`);
   rows.push(`<div class="field"><button class="danger" id="btnDelNode" style="width:100%">删除节点</button></div>`);
   ibody.innerHTML = rows.join('');
 
   const g = (id) => document.getElementById(id);
-  if (g('iX')) g('iX').onchange = () => { n.x = Number(g('iX').value) || 0; render(); };
-  if (g('iY')) g('iY').onchange = () => { n.y = Number(g('iY').value) || 0; render(); };
-  if (g('iText')) g('iText').oninput = () => { n.data.text = g('iText').value; S.dirty = true; };
-  if (g('iPrompt')) g('iPrompt').oninput = () => { n.data.prompt = g('iPrompt').value; S.dirty = true; };
-  if (g('iRatio')) g('iRatio').onchange = () => { n.data.ratio = g('iRatio').value; S.dirty = true; render(); };
+  if (g('iX')) g('iX').onchange = () => { n.x = Number(g('iX').value) || 0; markDirty(); render(); };
+  if (g('iY')) g('iY').onchange = () => { n.y = Number(g('iY').value) || 0; markDirty(); render(); };
+  if (g('iText')) g('iText').oninput = () => { n.data.text = g('iText').value; markDirty(); };
+  if (g('iPrompt')) g('iPrompt').oninput = () => { n.data.prompt = g('iPrompt').value; markDirty(); };
+  ibody.querySelectorAll('[data-skill]').forEach((b) => b.onclick = () => {
+    const input = g('iPrompt'); if (!input) return;
+    const start = input.selectionStart ?? input.value.length;
+    input.value = input.value.slice(0, start) + SKILL_TEXT[b.dataset.skill] + '\n' + input.value.slice(start);
+    n.data.prompt = input.value; markDirty(); input.focus();
+  });
+  if (g('iRatio')) g('iRatio').onchange = () => { n.data.ratio = g('iRatio').value; markDirty(); render(); };
+  ibody.querySelectorAll('[data-iver]').forEach((b) => {
+    b.onclick = () => { checkpoint(); d.activeVersion = Number(b.dataset.iver); markDirty(); render(); renderInspector(); };
+  });
+  if (g('btnCopyNode')) g('btnCopyNode').onclick = () => { S.sel = new Set([n.id]); duplicateSelection(false); };
+  if (g('btnRetryNode')) g('btnRetryNode').onclick = () => runNode(n.id);
+  if (g('btnBatchNode')) g('btnBatchNode').onclick = () => openBatchNode(n);
+  if (g('btnCompareVersions')) g('btnCompareVersions').onclick = () => openVersionCompare(n);
+  if (g('btnCollapseNode')) g('btnCollapseNode').onclick = () => { checkpoint(); n.collapsed = !n.collapsed; markDirty(); render(); renderInspector(); };
   if (g('btnDelNode')) g('btnDelNode').onclick = () => deleteNode(n.id);
 }
 
@@ -822,20 +1140,43 @@ function renderEdgeInspector() {
       <div class="sub">首帧/尾帧只对视频节点有效；参考图会进 reference_image。</div></div>
     <div class="field"><button class="danger" id="btnDelEdge" style="width:100%">删除连线</button></div>`;
   ibody.querySelectorAll('.chip[data-role]').forEach((c) => {
-    c.onclick = () => { e.role = c.dataset.role; S.dirty = true; renderEdgeInspector(); updateEdges(); };
+    c.onclick = () => { checkpoint(); e.role = c.dataset.role; markDirty(); renderEdgeInspector(); updateEdges(); };
   });
   document.getElementById('btnDelEdge').onclick = () => {
+    checkpoint();
     S.doc.edges = S.doc.edges.filter((x) => x.id !== e.id);
     S.selEdge = null;
-    S.dirty = true;
+    markDirty();
     updateEdges(); renderInspector(); updateStatus();
   };
 }
 
 /* ---------------- 增删 ---------------- */
+function findOpenPosition(type, x, y) {
+  const w = NODE_W[type] || 280;
+  const h = type === 'note' ? 130 : 210;
+  const overlaps = (px, py) => S.doc.nodes.some((n) => {
+    const nw = n.w || NODE_W[n.type] || 280;
+    const el = S.els.get(n.id);
+    const nh = el && el.offsetHeight ? el.offsetHeight : 190;
+    return px < n.x + nw + 18 && px + w + 18 > n.x && py < n.y + nh + 18 && py + h + 18 > n.y;
+  });
+  for (let i = 0; i < 80; i++) {
+    const ring = Math.floor(Math.sqrt(i));
+    const px = Math.round(x + ((i % 2 ? 1 : -1) * ring * 42));
+    const py = Math.round(y + (Math.floor(i / 2) % 2 ? 1 : -1) * ring * 34);
+    if (!overlaps(px, py)) return { x: px, y: py };
+  }
+  return { x: Math.round(x + S.doc.nodes.length * 36), y: Math.round(y + S.doc.nodes.length * 28) };
+}
+
 function addNode(type, x, y) {
   const c = toWorld(viewport.getBoundingClientRect().left + viewport.clientWidth / 2, viewport.getBoundingClientRect().top + viewport.clientHeight / 2);
-  const n = newNode(type, Math.round(x != null ? x : c.x - 140), Math.round(y != null ? y : c.y - 80));
+  const baseX = x != null ? x : c.x - 140;
+  const baseY = y != null ? y : c.y - 80;
+  const pos = findOpenPosition(type, baseX, baseY);
+  checkpoint();
+  const n = newNode(type, pos.x, pos.y);
   if (type === 'image' && S.state) { n.data.model = S.state.defaultImageModel; }
   if (type === 'video' && S.state) {
     n.data.model = S.state.defaultModel;
@@ -843,24 +1184,137 @@ function addNode(type, x, y) {
     n.data.resolution = m && m.resolutions ? m.resolutions[0] : '480p';
   }
   S.doc.nodes.push(n);
-  S.dirty = true;
+  markDirty();
   render();
   selectNode(n.id);
   return n;
 }
 
 function deleteNode(id) {
+  checkpoint();
   S.doc.nodes = S.doc.nodes.filter((x) => x.id !== id);
   S.doc.edges = S.doc.edges.filter((x) => x.from !== id && x.to !== id);
+  S.doc.groups = (S.doc.groups || []).map((g) => ({ ...g, nodeIds: (g.nodeIds || []).filter((x) => x !== id) })).filter((g) => g.nodeIds.length);
   S.sel.delete(id);
   const el = S.els.get(id);
   if (el) { el.remove(); S.els.delete(id); }
-  S.dirty = true;
+  markDirty();
   render();
   renderInspector();
 }
 
+function cleanClonedNode(n) {
+  const out = clone(n);
+  out.id = uid('n_');
+  out.x += 48; out.y += 48;
+  out.collapsed = false;
+  if (out.data && Array.isArray(out.data.versions)) {
+    out.data.versions = out.data.versions.filter((v) => v.status !== 'running').map((v) => clone(v));
+    out.data.activeVersion = out.data.versions.length - 1;
+    out.data.status = out.data.versions.length ? out.data.versions[out.data.activeVersion].status : 'idle';
+  }
+  return out;
+}
+
+function selectionWithDownstream(ids) {
+  const out = new Set(ids);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const e of S.doc.edges) if (out.has(e.from) && !out.has(e.to)) { out.add(e.to); changed = true; }
+  }
+  return out;
+}
+
+function duplicateSelection(includeDownstream) {
+  if (!S.sel.size) { msg('先选中要复制的节点', 'err'); return; }
+  const ids = includeDownstream ? selectionWithDownstream(S.sel) : new Set(S.sel);
+  checkpoint();
+  const map = new Map();
+  const copies = S.doc.nodes.filter((n) => ids.has(n.id)).map((n) => {
+    const c = cleanClonedNode(n); map.set(n.id, c.id); return c;
+  });
+  const edges = S.doc.edges.filter((e) => ids.has(e.from) && ids.has(e.to)).map((e) => ({ ...e, id: uid('e_'), from: map.get(e.from), to: map.get(e.to) }));
+  S.doc.nodes.push(...copies);
+  S.doc.edges.push(...edges);
+  S.sel = new Set(copies.map((n) => n.id));
+  markDirty(); render(); renderInspector();
+  msg(`已复制 ${copies.length} 个节点${includeDownstream ? '及下游分支' : ''}`);
+}
+
+function toggleGroupSelection() {
+  if (S.sel.size < 2) { msg('至少选择两个节点才能分组', 'err'); return; }
+  const selected = [...S.sel];
+  const same = (S.doc.groups || []).find((g) => selected.every((id) => (g.nodeIds || []).includes(id)));
+  checkpoint();
+  if (same) {
+    S.doc.groups = S.doc.groups.filter((g) => g.id !== same.id);
+    msg('已解组');
+  } else {
+    for (const g of S.doc.groups || []) g.nodeIds = (g.nodeIds || []).filter((id) => !S.sel.has(id));
+    S.doc.groups = (S.doc.groups || []).filter((g) => g.nodeIds.length);
+    S.doc.groups.push({ id: uid('g_'), name: `分组 ${(S.doc.groups || []).length + 1}`, nodeIds: selected, collapsed: false });
+    msg(`已将 ${selected.length} 个节点分组`);
+  }
+  markDirty(); render();
+}
+
+function autoArrange() {
+  if (!S.doc.nodes.length) return;
+  checkpoint();
+  for (const g of S.doc.groups || []) g.collapsed = false;
+  const ids = new Set(S.doc.nodes.map((n) => n.id));
+  const indeg = new Map([...ids].map((id) => [id, 0]));
+  const next = new Map([...ids].map((id) => [id, []]));
+  for (const e of S.doc.edges) if (ids.has(e.from) && ids.has(e.to)) { indeg.set(e.to, indeg.get(e.to) + 1); next.get(e.from).push(e.to); }
+  const queue = [...ids].filter((id) => indeg.get(id) === 0);
+  const level = new Map(queue.map((id) => [id, 0]));
+  while (queue.length) {
+    const id = queue.shift();
+    for (const to of next.get(id)) {
+      level.set(to, Math.max(level.get(to) || 0, (level.get(id) || 0) + 1));
+      indeg.set(to, indeg.get(to) - 1);
+      if (indeg.get(to) === 0) queue.push(to);
+    }
+  }
+  let fallback = Math.max(0, ...level.values());
+  for (const id of ids) if (!level.has(id)) level.set(id, fallback++);
+  const cols = new Map();
+  for (const n of S.doc.nodes) {
+    const l = level.get(n.id) || 0;
+    if (!cols.has(l)) cols.set(l, []);
+    cols.get(l).push(n);
+  }
+  for (const [l, nodes] of [...cols.entries()].sort((a, b) => a[0] - b[0])) {
+    let y = 80;
+    for (const n of nodes) {
+      n.x = 80 + l * 370; n.y = y;
+      const el = S.els.get(n.id);
+      y += (el && el.offsetHeight ? el.offsetHeight : 190) + 50;
+    }
+  }
+  markDirty(); render(); fitCanvas(); msg('已按连线方向自动排列');
+}
+
 /* ---------------- 运行 ---------------- */
+function assetToken(a) { return '@' + String(a.name || '').replace(/\s+/g, '_'); }
+
+function resolveAssetMentions(text) {
+  let prompt = String(text || '');
+  const out = { images: [], videos: [], audios: [], usedIds: [] };
+  for (const a of [...S.assets].sort((x, y) => String(y.name).length - String(x.name).length)) {
+    const token = assetToken(a);
+    if (!prompt.includes(token)) continue;
+    out.usedIds.push(a.id);
+    if (['prompt', 'character', 'scene', 'prop'].includes(a.type)) {
+      prompt = prompt.split(token).join(`[${a.name}：${a.text || a.prompt || a.name}]`);
+    } else if (a.type === 'image' && a.url) out.images.push(a);
+    else if (a.type === 'video' && a.url) out.videos.push(a.url);
+    else if (a.type === 'audio' && a.url) out.audios.push(a.url);
+  }
+  return { prompt, ...out };
+}
+
 /** 收集上游输入：文本拼 prompt，图片按 role 分配到首帧/尾帧/参考图。 */
 function collectInputs(id) {
   const n = S.doc.nodes.find((x) => x.id === id);
@@ -872,38 +1326,80 @@ function collectInputs(id) {
   for (const e of S.doc.edges.filter((x) => x.to === id)) {
     const src = byId.get(e.from);
     if (!src) continue;
-    if (src.type === 'text' || src.type === 'note') {
+    if (src.type === 'text') {
       const t = (src.data.text || '').trim();
       if (t) texts.push(t);
     } else if (src.type === 'image') {
-      const files = src.data.files || [];
-      const f = files[src.data.picked || 0] || files[0];
+      const av = activeAttempt(src.data);
+      const files = (av && av.files) || src.data.files || [];
+      const picked = av ? (av.picked || 0) : (src.data.picked || 0);
+      const f = files[picked] || files[0];
       if (!f) continue;
       if (e.role === 'first_frame') firstFrame = f.localUrl;
       else if (e.role === 'last_frame') lastFrame = f.localUrl;
       else refImages.push(f.localUrl);
     } else if (src.type === 'video') {
-      if (e.role === 'first_frame' && src.data.lastFrame) firstFrame = src.data.lastFrame;
-      else if (e.role === 'reference_image' && src.data.lastFrame) refImages.push(src.data.lastFrame);
+      const av = activeAttempt(src.data);
+      const lastFrameOut = (av && av.lastFrame) || src.data.lastFrame;
+      if (e.role === 'first_frame' && lastFrameOut) firstFrame = lastFrameOut;
+      else if (e.role === 'reference_image' && lastFrameOut) refImages.push(lastFrameOut);
     }
   }
   const own = (n.data.prompt || '').trim();
-  const prompt = [...texts, own].filter(Boolean).join('\n');
-  return { prompt, firstFrame, lastFrame, refImages };
+  const resolved = resolveAssetMentions([...texts, own].filter(Boolean).join('\n'));
+  for (const a of resolved.images) {
+    if (a.role === 'first_frame' && !firstFrame) firstFrame = a.url;
+    else if (a.role === 'last_frame' && !lastFrame) lastFrame = a.url;
+    else refImages.push(a.url);
+  }
+  return { prompt: resolved.prompt, firstFrame, lastFrame, refImages: [...new Set(refImages)], refVideos: resolved.videos, refAudios: resolved.audios, assetIds: resolved.usedIds };
 }
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
   let j = null;
   try { j = await r.json(); } catch { /* 非 JSON */ }
-  if (!r.ok) throw new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const err = new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
+    err.status = r.status;
+    throw err;
+  }
   return j;
+}
+
+async function loadProjectsCanvas() {
+  const r = await api('/api/projects');
+  S.projects = r.items || [];
+  if (!S.projects.some((p) => p.id === S.projectId)) S.projectId = S.projects[0]?.id || 'default';
+  localStorage.setItem('ark.activeProject.v1', S.projectId);
+  const sel = document.getElementById('projectSelectCanvas');
+  sel.innerHTML = S.projects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  sel.value = S.projectId;
+  await loadAssetsCanvas();
+}
+
+async function loadAssetsCanvas() {
+  const r = await api('/api/assets?projectId=' + encodeURIComponent(S.projectId));
+  S.assets = r.items || [];
+}
+
+async function saveAssetCanvas(asset) {
+  const r = await api('/api/asset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId: S.projectId, asset }),
+  });
+  const i = S.assets.findIndex((x) => x.id === r.asset.id);
+  if (i >= 0) S.assets[i] = r.asset; else S.assets.unshift(r.asset);
+  return r.asset;
 }
 
 async function runNode(id) {
   const n = S.doc.nodes.find((x) => x.id === id);
   if (!n) return;
-  if (n.data.status === 'running') { msg('这个节点正在跑，等它结束', 'err'); return; }
+  if (n.data.status === 'running' || attemptList(n.data).some((v) => v.status === 'running')) {
+    msg('这个节点已有任务在跟踪中，等它结束或刷新后继续查询', 'err');
+    return;
+  }
   const inputs = collectInputs(id);
   if (!inputs.prompt && !inputs.firstFrame && !inputs.refImages.length) {
     n.data.error = '没有提示词也没有输入素材，先写点东西或连一张图';
@@ -921,12 +1417,14 @@ async function runNode(id) {
 
 async function runImageNode(n, inputs) {
   const d = n.data;
+  const started = Date.now();
   msg('生图中…（同步接口，通常 10–40 秒）');
   try {
     const r = await api('/api/image', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        provider: d.provider || ACTIVE_PROVIDER,
         model: d.model || undefined,
         prompt: inputs.prompt,
         size: d.size || undefined,
@@ -934,34 +1432,38 @@ async function runImageNode(n, inputs) {
         refImages: inputs.refImages.length ? inputs.refImages : undefined,
       }),
     });
-    d.files = r.files || [];
-    d.picked = 0;
-    d.cost = r.cost;
-    d.elapsed = r.elapsedMs;
-    d.status = 'ok';
-    msg(`出图 ${d.files.length} 张 · ¥${r.cost} · ${(r.elapsedMs / 1000).toFixed(1)}s`, 'ok');
+    const v = {
+      id: uid('v_'), createdAt: Date.now(), status: 'ok', files: r.files || [], picked: 0,
+      cost: r.cost, elapsed: r.elapsedMs, error: null, model: d.model, size: d.size,
+      count: Number(d.count) || 1, prompt: inputs.prompt, provider: r.provider || d.provider || ACTIVE_PROVIDER, upstreamIds: inputs.assetIds || [],
+    };
+    d.versions = attemptList(d); d.versions.push(v); d.activeVersion = d.versions.length - 1; d.status = 'ok'; d.error = null;
+    for (const f of v.files) saveAssetCanvas({ type: 'image', name: f.name, url: f.localUrl, provider: v.provider, model: d.model,
+      prompt: inputs.prompt, params: { size: f.size || d.size }, cost: v.files.length ? Number(r.cost || 0) / v.files.length : null,
+      upstreamIds: v.upstreamIds, source: { kind: 'canvas-generation', nodeId: n.id, versionId: v.id } }).catch(() => {});
+    msg(`出图 ${v.files.length} 张 · ¥${r.cost} · ${(r.elapsedMs / 1000).toFixed(1)}s`, 'ok');
   } catch (err) {
-    d.status = 'err';
-    d.error = err.message;
+    const v = { id: uid('v_'), createdAt: Date.now(), status: 'err', files: [], picked: 0, error: err.message, elapsed: Date.now() - started, model: d.model, size: d.size, count: Number(d.count) || 1, prompt: inputs.prompt };
+    d.versions = attemptList(d); d.versions.push(v); d.activeVersion = d.versions.length - 1; d.status = 'err'; d.error = err.message;
     msg('生图失败：' + err.message, 'err');
   }
-  S.dirty = true;
+  markDirty();
   render();
+  renderInspector();
 }
 
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'expired'];
 
 async function runVideoNode(n, inputs) {
   const d = n.data;
-  d.startAt = Date.now();
-  d.taskStatus = '提交中';
-  d.file = null;
-  d.lastFrame = null;
+  const started = Date.now();
+  d.status = 'running';
   try {
     const r = await api('/api/video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        provider: d.provider || ACTIVE_PROVIDER,
         model: d.model || undefined,
         prompt: inputs.prompt,
         resolution: d.resolution || undefined,
@@ -970,71 +1472,111 @@ async function runVideoNode(n, inputs) {
         firstFrame: inputs.firstFrame || undefined,
         lastFrame: inputs.lastFrame || undefined,
         refImages: inputs.refImages.length ? inputs.refImages : undefined,
+        refVideos: inputs.refVideos.length ? inputs.refVideos : undefined,
+        refAudios: inputs.refAudios.length ? inputs.refAudios : undefined,
         returnLastFrame: true,
       }),
     });
-    d.taskId = r.id;
-    d.estimate = r.estimate;
-    d.taskStatus = 'queued';
+    const v = {
+      id: uid('v_'), createdAt: Date.now(), startAt: started, status: 'running', taskStatus: 'queued',
+      taskId: r.id, estimate: r.estimate, file: null, lastFrame: null, error: null, elapsed: null,
+      model: d.model, resolution: d.resolution, ratio: d.ratio, duration: Number(d.duration) || 5, prompt: inputs.prompt,
+      provider: r.provider || d.provider || ACTIVE_PROVIDER, upstreamIds: inputs.assetIds || [],
+    };
+    d.versions = attemptList(d); d.versions.push(v); d.activeVersion = d.versions.length - 1;
     msg(`视频任务已建：${r.id} · ${r.estimate || '价格待定'}`);
+    markDirty(); persistAutoSave(); render(); renderInspector();
+    await pollVideoVersion(n, v, false);
+  } catch (err) {
+    const v = { id: uid('v_'), createdAt: Date.now(), startAt: started, status: 'err', taskStatus: '提交失败', taskId: null, estimate: null, file: null, lastFrame: null, error: err.message, elapsed: Date.now() - started, model: d.model, resolution: d.resolution, ratio: d.ratio, duration: Number(d.duration) || 5, prompt: inputs.prompt };
+    d.versions = attemptList(d); d.versions.push(v); d.activeVersion = d.versions.length - 1; d.status = 'err'; d.error = err.message;
+    msg('提交失败：' + err.message, 'err');
+    markDirty();
     render();
+    renderInspector();
+  }
+}
 
-    // 只对 GET 轮询，POST 绝不重试（会重复计费）
-    let interval = 3000;
-    const deadline = Date.now() + 20 * 60 * 1000;
+async function pollVideoVersion(n, v, resumed) {
+  if (!v || !v.taskId || S.polling.has(v.taskId)) return;
+  S.polling.add(v.taskId);
+  if (resumed) msg(`已恢复任务 ${v.taskId} 的状态跟踪`);
+  let interval = resumed ? 500 : 3000;
+  const deadline = Date.now() + 20 * 60 * 1000;
+  try {
     while (Date.now() < deadline) {
       await sleep(interval);
-      const t = await api('/api/task/' + encodeURIComponent(r.id));
-      d.taskStatus = t.status;
+      const t = await api('/api/task/' + encodeURIComponent(v.taskId));
+      v.taskStatus = t.status;
+      v.elapsed = Date.now() - (v.startAt || v.createdAt || Date.now());
+      n.data.status = t.status === 'succeeded' ? 'ok' : TERMINAL.includes(t.status) ? 'err' : 'running';
+      markDirty();
       if (S.els.get(n.id)) render();
-      if (TERMINAL.indexOf(t.status) >= 0) {
+      if (TERMINAL.includes(t.status)) {
         if (t.status === 'succeeded') {
-          d.status = 'ok';
-          d.file = '/api/file/' + encodeURIComponent(t.file);
-          if (t.lastFrameFile) d.lastFrame = '/api/file/' + encodeURIComponent(t.lastFrameFile.split(/[\\/]/).pop());
-          msg(`视频完成：${t.file} · ${((Date.now() - d.startAt) / 1000).toFixed(0)}s`, 'ok');
+          v.status = 'ok'; v.finishedAt = Date.now(); v.elapsed = v.finishedAt - (v.startAt || v.createdAt || v.finishedAt);
+          v.file = t.file ? '/api/file/' + encodeURIComponent(t.file) : (t.remoteUrl || null);
+          if (t.lastFrameFile) v.lastFrame = '/api/file/' + encodeURIComponent(t.lastFrameFile.split(/[\\/]/).pop());
+          n.data.status = 'ok'; n.data.error = null;
+          if (v.file) {
+            const m = String(v.estimate || '').match(/([0-9]+(?:\.[0-9]+)?)\s*元/);
+            saveAssetCanvas({ type: 'video', name: t.file || `视频-${v.taskId}`, url: v.file, provider: v.provider || ACTIVE_PROVIDER,
+              model: v.model, prompt: v.prompt, params: { resolution: v.resolution, ratio: v.ratio, duration: v.duration },
+              cost: m ? Number(m[1]) : null, upstreamIds: v.upstreamIds || [],
+              source: { kind: 'canvas-generation', nodeId: n.id, versionId: v.id, taskId: v.taskId } }).catch(() => {});
+          }
+          msg(`视频完成：${t.file || v.taskId} · ${Math.round(v.elapsed / 1000)}s`, 'ok');
         } else {
-          d.status = 'err';
-          d.error = t.error || t.status;
-          msg('视频任务失败：' + d.error, 'err');
+          v.status = 'err'; v.error = t.error || t.status; v.finishedAt = Date.now();
+          n.data.status = 'err'; n.data.error = v.error;
+          msg('视频任务失败：' + v.error, 'err');
         }
-        S.dirty = true;
-        render();
+        markDirty(); persistAutoSave(); render(); renderInspector();
         return;
       }
       interval = Math.min(Math.round(interval * 1.25), 8000);
     }
-    d.status = 'err';
-    d.error = '轮询超过 20 分钟，任务 ID 留着：' + r.id + '（可在控制台任务列表续查）';
-    render();
+    v.status = 'running'; v.taskStatus = '续查已暂停'; v.error = '本轮查询超过 20 分钟，任务 ID 已保留；刷新页面会继续查询';
+    n.data.status = 'running'; n.data.error = v.error; markDirty(); persistAutoSave(); render(); renderInspector();
   } catch (err) {
-    d.status = 'err';
-    d.error = err.message;
-    msg('提交失败：' + err.message, 'err');
-    S.dirty = true;
-    render();
+    const missing = err.status === 404;
+    v.status = missing ? 'err' : 'running';
+    v.taskStatus = missing ? '任务不存在' : '续查已暂停';
+    v.error = missing
+      ? `续查失败：${err.message}`
+      : `续查暂时失败：${err.message}。任务 ID 已保留；刷新页面会继续查询`;
+    n.data.status = missing ? 'err' : 'running'; n.data.error = v.error;
+    markDirty(); persistAutoSave(); render(); renderInspector();
+  } finally {
+    S.polling.delete(v.taskId);
+  }
+}
+
+function resumeRunningTasks() {
+  for (const n of S.doc.nodes) {
+    if (n.type !== 'video') continue;
+    for (const v of attemptList(n.data)) if (v.status === 'running' && v.taskId) pollVideoVersion(n, v, true);
   }
 }
 
 /* ---------------- 状态条 ---------------- */
 function updateStatus() {
   document.getElementById('sbCount').textContent = `${S.doc.nodes.length} 节点 / ${S.doc.edges.length} 连线`;
-  document.getElementById('topHint').textContent = S.dirty ? '未保存' : '';
+  const auto = S.autoSavedAt ? `已自动保存 ${formatClock(S.autoSavedAt)}` : '';
+  document.getElementById('topHint').textContent = [auto, S.dirty ? '未手动保存' : ''].filter(Boolean).join(' · ');
+  updateHistoryButtons();
 }
 
 /* ---------------- 保存 / 加载 ---------------- */
 function serialize() {
   return {
-    version: 1,
+    version: 2,
     name: document.getElementById('docName').value.trim() || '未命名',
+    projectId: S.projectId,
     view: { ...view() },
-    nodes: S.doc.nodes.map((n) => {
-      const d = { ...n.data };
-      // 运行态不落盘
-      if (d.status === 'running') { d.status = 'idle'; d.taskStatus = null; }
-      return { id: n.id, type: n.type, x: n.x, y: n.y, w: n.w, data: d };
-    }),
+    nodes: S.doc.nodes.map((n) => clone(n)),
     edges: S.doc.edges.map((e) => ({ ...e })),
+    groups: (S.doc.groups || []).map((g) => clone(g)),
   };
 }
 
@@ -1048,6 +1590,7 @@ async function saveCanvas() {
       body: JSON.stringify({ name, doc: serialize() }),
     });
     S.dirty = false;
+    persistAutoSave();
     updateStatus();
     msg(`已保存 ${r.name}（${r.nodes} 节点 / ${r.edges} 连线）`, 'ok');
   } catch (err) {
@@ -1058,35 +1601,60 @@ async function saveCanvas() {
 async function loadCanvas(name) {
   try {
     const r = await api('/api/canvas?name=' + encodeURIComponent(name));
-    adoptDoc(r.doc);
+    adoptDoc(r.doc, { dirty: false, resume: true });
+    persistAutoSave();
     msg('已打开 ' + name, 'ok');
   } catch (err) {
     msg('打开失败：' + err.message, 'err');
   }
 }
 
-function adoptDoc(doc) {
+function migrateNode(n) {
+  const out = { ...n, collapsed: Boolean(n.collapsed), data: { ...(n.data || {}) } };
+  const d = out.data;
+  if (out.type === 'image' || out.type === 'video') d.provider = d.provider || ACTIVE_PROVIDER;
+  if ((out.type === 'image' || out.type === 'video') && !Array.isArray(d.versions)) d.versions = [];
+  if (out.type === 'image' && !d.versions.length && ((d.files || []).length || d.error)) {
+    d.versions.push({ id: uid('v_'), createdAt: Date.now(), status: d.error ? 'err' : 'ok', files: d.files || [], picked: d.picked || 0, cost: d.cost ?? null, elapsed: d.elapsed ?? null, error: d.error || null, model: d.model, size: d.size, count: d.count, prompt: d.prompt || '' });
+  }
+  if (out.type === 'video' && !d.versions.length && (d.taskId || d.file || d.error)) {
+    d.versions.push({ id: uid('v_'), createdAt: d.startAt || Date.now(), startAt: d.startAt || Date.now(), status: d.status === 'running' && d.taskId ? 'running' : d.error ? 'err' : d.file ? 'ok' : 'idle', taskStatus: d.taskStatus || null, taskId: d.taskId || null, estimate: d.estimate || null, file: d.file || null, lastFrame: d.lastFrame || null, error: d.error || null, elapsed: d.elapsed ?? null, model: d.model, resolution: d.resolution, ratio: d.ratio, duration: d.duration, prompt: d.prompt || '' });
+  }
+  if (Array.isArray(d.versions)) d.activeVersion = d.versions.length ? clamp(Number.isInteger(d.activeVersion) ? d.activeVersion : d.versions.length - 1, 0, d.versions.length - 1) : -1;
+  return out;
+}
+
+function adoptDoc(doc, opts = {}) {
   for (const [, el] of S.els) el.remove();
   S.els.clear();
   S.sel.clear();
   S.selEdge = null;
   S.doc = {
-    version: 1,
+    version: 2,
     name: doc.name || '未命名',
+    projectId: doc.projectId || S.projectId || 'default',
     view: doc.view || { x: 0, y: 0, zoom: 1 },
-    nodes: (doc.nodes || []).map((n) => ({ ...n, data: n.data || {} })),
+    nodes: (doc.nodes || []).map(migrateNode),
     edges: doc.edges || [],
+    groups: (doc.groups || []).map((g) => ({ ...g, nodeIds: (g.nodeIds || []).filter((id) => (doc.nodes || []).some((n) => n.id === id)) })).filter((g) => g.nodeIds.length),
   };
+  S.projectId = S.doc.projectId;
+  localStorage.setItem('ark.activeProject.v1', S.projectId);
+  if (document.getElementById('projectSelectCanvas')) document.getElementById('projectSelectCanvas').value = S.projectId;
+  const noteIds = new Set(S.doc.nodes.filter((n) => n.type === 'note').map((n) => n.id));
+  S.doc.edges = S.doc.edges.filter((e) => !noteIds.has(e.from));
   document.getElementById('docName').value = S.doc.name;
   applyView();
   render();
   renderInspector();
-  S.dirty = false;
+  S.dirty = Boolean(opts.dirty);
+  if (!opts.keepHistory) { S.undo.length = 0; S.redo.length = 0; }
   updateStatus();
+  if (opts.resume !== false) resumeRunningTasks();
 }
 
 function blankDoc() {
-  return { version: 1, name: '未命名', view: { x: 80, y: 60, zoom: 1 }, nodes: [], edges: [] };
+  return { version: 2, name: '未命名', projectId: S.projectId || 'default', view: { x: 80, y: 60, zoom: 1 }, nodes: [], edges: [], groups: [] };
 }
 
 /* ---------------- 弹层 ---------------- */
@@ -1095,8 +1663,115 @@ const modal = document.getElementById('modal');
 
 function closeModal() { overlay.classList.remove('on'); }
 
+function addAssetToCanvas(a) {
+  const c = toWorld(viewport.getBoundingClientRect().left + viewport.clientWidth / 2, viewport.getBoundingClientRect().top + viewport.clientHeight / 2);
+  let n;
+  if (['prompt', 'character', 'scene', 'prop'].includes(a.type)) {
+    n = addNode('text', c.x - 130, c.y - 80); n.data.text = assetToken(a);
+  } else if (a.type === 'image') {
+    n = addNode('image', c.x - 150, c.y - 80);
+    n.data.versions = [{ id: uid('v_'), createdAt: Date.now(), status: 'ok', files: [{ name: a.name, localUrl: a.url }], picked: 0, provider: a.provider, model: a.model, prompt: a.prompt || '' }];
+    n.data.activeVersion = 0; n.data.status = 'ok'; n.data.prompt = a.prompt || assetToken(a);
+  } else if (a.type === 'video') {
+    n = addNode('video', c.x - 160, c.y - 80);
+    n.data.versions = [{ id: uid('v_'), createdAt: Date.now(), status: 'ok', file: a.url, provider: a.provider, model: a.model, prompt: a.prompt || '' }];
+    n.data.activeVersion = 0; n.data.status = 'ok'; n.data.prompt = a.prompt || assetToken(a);
+  } else {
+    msg('音频资产请通过 @引用加入视频提示词', 'err'); return;
+  }
+  markDirty(); render(); closeModal();
+  saveAssetCanvas({ ...a, lastUsedAt: new Date().toISOString() }).catch(() => {});
+}
+
+function insertAssetIntoSelected(a) {
+  const n = S.doc.nodes.find((x) => S.sel.has(x.id));
+  if (!n || !['text', 'image', 'video'].includes(n.type)) { msg('请先选中文本、生图或视频节点', 'err'); return; }
+  const key = n.type === 'text' ? 'text' : 'prompt';
+  n.data[key] = `${n.data[key] || ''}${n.data[key] ? ' ' : ''}${assetToken(a)} `;
+  markDirty(); render(); renderInspector(); closeModal();
+}
+
+async function openAssetLibrary() {
+  await loadAssetsCanvas();
+  overlay.classList.add('on'); modal.className = 'modal wide';
+  modal.innerHTML = `<h3>项目资产库 · ${esc(S.projects.find((p) => p.id === S.projectId)?.name || '')}</h3>
+    <div class="assettools"><input id="caSearch" placeholder="搜索资产、标签…"/><select id="caType"><option value="all">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option><option value="prompt">提示词</option><option value="character">角色</option><option value="scene">场景</option><option value="prop">道具</option></select><button id="caClose">关闭</button></div>
+    <div class="assetgrid" id="caGrid"></div>`;
+  const paint = () => {
+    const q = document.getElementById('caSearch').value.trim().toLowerCase(); const type = document.getElementById('caType').value;
+    const list = S.assets.filter((a) => (type === 'all' || a.type === type) && (!q || [a.name, a.text, a.prompt, ...(a.tags || [])].join(' ').toLowerCase().includes(q)));
+    document.getElementById('caGrid').innerHTML = list.length ? list.map((a) => `<div class="assetcard" data-aid="${esc(a.id)}">
+      ${a.type === 'image' && a.url ? `<img src="${esc(a.url)}" alt=""/>` : a.type === 'video' && a.url ? `<video src="${esc(a.url)}" muted preload="metadata"></video>` : ''}
+      <div class="nm"><span class="kind">${esc(a.type)}</span> ${esc(a.name)}</div><div class="mt">${esc((a.text || a.prompt || a.url || '').slice(0, 150))}</div>
+      <div class="acts"><button class="caInsert">插入 ${esc(assetToken(a))}</button><button class="caAdd">加入画布</button></div></div>`).join('') : '<div class="mt">没有匹配资产</div>';
+    document.querySelectorAll('.assetcard').forEach((card) => {
+      const a = S.assets.find((x) => x.id === card.dataset.aid);
+      card.querySelector('.caInsert').onclick = () => insertAssetIntoSelected(a);
+      card.querySelector('.caAdd').onclick = () => addAssetToCanvas(a);
+    });
+  };
+  document.getElementById('caSearch').oninput = paint; document.getElementById('caType').onchange = paint; document.getElementById('caClose').onclick = closeModal; paint();
+}
+
+async function openWorkflows() {
+  overlay.classList.add('on'); modal.className = 'modal wide';
+  const r = await api('/api/workflow-templates?projectId=' + encodeURIComponent(S.projectId));
+  modal.innerHTML = `<h3>工作流模板</h3><div class="row"><input id="wfName" placeholder="模板名称"/><button id="wfSave">保存当前画布为模板</button></div>
+    <div class="list" id="wfList">${(r.items || []).map((w) => `<div class="item" data-wid="${esc(w.id)}"><span class="nm">${esc(w.name)}</span><span class="mt">${w.nodeCount} 节点 / ${w.edgeCount} 连线</span><button>载入</button></div>`).join('') || '<div class="mt">还没有工作流模板</div>'}</div><div class="acts"><button id="wfClose">关闭</button></div>`;
+  document.getElementById('wfClose').onclick = closeModal;
+  document.getElementById('wfSave').onclick = async () => {
+    const name = document.getElementById('wfName').value.trim(); if (!name) return msg('请填写模板名称', 'err');
+    await api('/api/workflow-template', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, projectId: S.projectId, doc: serialize() }) });
+    msg('工作流模板已保存', 'ok'); openWorkflows();
+  };
+  document.querySelectorAll('#wfList .item').forEach((el) => el.onclick = async () => {
+    const got = await api('/api/workflow-template?id=' + encodeURIComponent(el.dataset.wid));
+    checkpoint(); adoptDoc({ ...got.item.doc, name: `${got.item.name}-副本`, projectId: S.projectId }, { dirty: true, resume: false }); persistAutoSave(); closeModal(); msg('已从工作流模板创建画布', 'ok');
+  });
+}
+
+function openVersionCompare(n) {
+  const versions = attemptList(n.data);
+  overlay.classList.add('on'); modal.className = 'modal wide';
+  modal.innerHTML = `<h3>${esc(KIND_LABEL[n.type])}版本比较 · ${versions.length} 个</h3><div class="versiongrid">${versions.map((v, i) => {
+    const media = n.type === 'image' && v.files?.length ? `<img src="${esc(v.files[v.picked || 0]?.localUrl || '')}" alt=""/>` : n.type === 'video' && v.file ? `<video src="${esc(v.file)}" controls></video>` : '';
+    return `<div class="versioncard"><div class="nm">V${i + 1}${i === n.data.activeVersion ? ' · 主版本' : ''}</div>${media}<div class="mt">${esc(v.model || '')} · ${esc(v.status || '')}<br/>${v.cost != null ? '¥' + v.cost : esc(v.estimate || '')} · ${v.elapsed != null ? (v.elapsed / 1000).toFixed(1) + 's' : ''}<br/>${esc(v.error || '')}</div><div class="acts"><button data-main="${i}">设为主版本</button><button data-branch="${i}">从此版本分支</button></div></div>`;
+  }).join('')}</div><div class="acts"><button id="vcClose">关闭</button></div>`;
+  document.getElementById('vcClose').onclick = closeModal;
+  modal.querySelectorAll('[data-main]').forEach((b) => b.onclick = () => { checkpoint(); n.data.activeVersion = Number(b.dataset.main); markDirty(); render(); renderInspector(); openVersionCompare(n); });
+  modal.querySelectorAll('[data-branch]').forEach((b) => b.onclick = () => {
+    checkpoint(); const c = cleanClonedNode(n); c.data.activeVersion = Number(b.dataset.branch); c.data.status = c.data.versions[c.data.activeVersion]?.status || 'idle';
+    S.doc.nodes.push(c); S.sel = new Set([c.id]); markDirty(); render(); renderInspector(); closeModal(); msg(`已从 V${Number(b.dataset.branch) + 1} 创建分支`);
+  });
+}
+
+function openBatchNode(n) {
+  const list = n.type === 'image' ? S.state.imageModels : S.state.models;
+  overlay.classList.add('on'); modal.className = 'modal';
+  modal.innerHTML = `<h3>批量生成 · ${esc(KIND_LABEL[n.type])}</h3><div class="list">${list.map((m) => `<label class="item"><input type="checkbox" class="bnModel" value="${esc(m.key)}" ${m.key === n.data.model ? 'checked' : ''}/><span class="nm">${esc(m.label)}</span><span class="mt">${n.type === 'image' ? (m.pricePerImage != null ? '¥' + m.pricePerImage + '/张' : '价格未知') : (m.pricePerSecond?.[n.data.resolution] != null ? '¥' + m.pricePerSecond[n.data.resolution] + '/s' : '当前分辨率不支持')}</span></label>`).join('')}</div>
+    <div class="row"><label class="mt">消费上限 ¥</label><input id="bnBudget" value="20"/></div><div class="mt" id="bnEstimate"></div><div class="acts"><button id="bnClose">取消</button><button class="primary" id="bnRun">开始批量生成</button></div>`;
+  const calc = () => {
+    const keys = [...modal.querySelectorAll('.bnModel:checked')].map((x) => x.value); let total = 0;
+    for (const key of keys) { const m = list.find((x) => x.key === key); total += n.type === 'image' ? Number(m.pricePerImage || 0) * Number(n.data.count || 1) : Number(m.pricePerSecond?.[n.data.resolution] || 0) * Number(n.data.duration || 5); }
+    document.getElementById('bnEstimate').textContent = `${keys.length} 个模型 · 预计 ¥${total.toFixed(2)}`; return { keys, total };
+  };
+  modal.querySelectorAll('.bnModel').forEach((x) => x.onchange = calc); document.getElementById('bnBudget').oninput = calc; document.getElementById('bnClose').onclick = closeModal; calc();
+  document.getElementById('bnRun').onclick = async () => {
+    const { keys, total } = calc(); const budget = Number(document.getElementById('bnBudget').value);
+    if (!keys.length) return msg('至少选择一个模型', 'err'); if (!Number.isFinite(budget) || total > budget) return msg(`预计 ¥${total.toFixed(2)} 超过消费上限`, 'err');
+    if (!confirm(`将提交 ${keys.length} 个任务，预计 ¥${total.toFixed(2)}。继续？`)) return; closeModal();
+    if (n.type === 'image') { for (const key of keys) { const m = list.find((x) => x.key === key); n.data.model = key; if (!(m.sizes || []).includes(n.data.size)) n.data.size = m.sizes?.[0] || n.data.size; await runNode(n.id); } }
+    else {
+      checkpoint(); let offset = 0;
+      for (const key of keys) { const m = list.find((x) => x.key === key); const c = cleanClonedNode(n); c.x += offset; c.y += offset; offset += 28; c.data.model = key; if (!(m.resolutions || []).includes(c.data.resolution)) c.data.resolution = m.resolutions?.[0] || c.data.resolution; c.data.versions = []; c.data.activeVersion = -1; c.data.status = 'idle'; S.doc.nodes.push(c); }
+      markDirty(); render(); const created = S.doc.nodes.slice(-keys.length); S.sel = new Set(created.map((x) => x.id)); for (const c of created) runNode(c.id);
+    }
+  };
+}
+
 async function openDialog() {
   overlay.classList.add('on');
+  modal.className = 'modal';
   modal.innerHTML = `<h3>打开画布</h3><div class="list" id="lst"><div class="mt">读取中…</div></div>
     <div class="acts"><button id="mClose">关闭</button></div>`;
   document.getElementById('mClose').onclick = closeModal;
@@ -1166,15 +1841,25 @@ window.addEventListener('keydown', (e) => {
   }
   if (typing) return;
 
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSelection(e.shiftKey); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g') { e.preventDefault(); toggleGroupSelection(); return; }
+
   if (e.key === 'Delete' || e.key === 'Backspace') {
     if (S.selEdge) {
+      checkpoint();
       S.doc.edges = S.doc.edges.filter((x) => x.id !== S.selEdge);
       S.selEdge = null;
-      S.dirty = true;
+      markDirty();
       updateEdges(); renderInspector(); updateStatus();
     } else if (S.sel.size) {
-      for (const id of [...S.sel]) deleteNode(id);
-      S.dirty = true;
+      checkpoint();
+      const ids = new Set(S.sel);
+      S.doc.nodes = S.doc.nodes.filter((n) => !ids.has(n.id));
+      S.doc.edges = S.doc.edges.filter((x) => !ids.has(x.from) && !ids.has(x.to));
+      S.doc.groups = (S.doc.groups || []).map((g) => ({ ...g, nodeIds: g.nodeIds.filter((id) => !ids.has(id)) })).filter((g) => g.nodeIds.length);
+      S.sel.clear(); markDirty(); render(); renderInspector();
     }
     e.preventDefault();
     return;
@@ -1184,17 +1869,30 @@ window.addEventListener('keydown', (e) => {
 });
 
 /* ---------------- 顶栏 ---------------- */
+document.getElementById('btnUndo').onclick = undo;
+document.getElementById('btnRedo').onclick = redo;
 document.getElementById('btnSave').onclick = saveCanvas;
 document.getElementById('btnOpen').onclick = openDialog;
+document.getElementById('btnAssets').onclick = openAssetLibrary;
+document.getElementById('btnWorkflows').onclick = openWorkflows;
+document.getElementById('projectSelectCanvas').onchange = async (e) => {
+  S.projectId = e.target.value; S.doc.projectId = S.projectId; localStorage.setItem('ark.activeProject.v1', S.projectId);
+  await loadAssetsCanvas(); markDirty(); msg('已切换项目；后续产物会进入该项目资产库');
+};
 document.getElementById('btnNew').onclick = () => {
   if (S.dirty && !confirm('当前画布有未保存改动，确定新建？')) return;
-  adoptDoc(blankDoc());
+  adoptDoc(blankDoc(), { dirty: true, resume: false });
+  persistAutoSave();
   msg('新画布');
 };
 document.getElementById('btnAddText').onclick = () => addNode('text');
 document.getElementById('btnAddImage').onclick = () => addNode('image');
 document.getElementById('btnAddVideo').onclick = () => addNode('video');
 document.getElementById('btnAddNote').onclick = () => addNode('note');
+document.getElementById('btnDuplicate').onclick = () => duplicateSelection(false);
+document.getElementById('btnBranch').onclick = () => duplicateSelection(true);
+document.getElementById('btnGroup').onclick = toggleGroupSelection;
+document.getElementById('btnArrange').onclick = autoArrange;
 document.getElementById('btnExport').onclick = () => {
   const blob = new Blob([JSON.stringify(serialize(), null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
@@ -1206,7 +1904,7 @@ document.getElementById('btnExport').onclick = () => {
 document.getElementById('btnZoomIn').onclick = () => setZoom(view().zoom * 1.2);
 document.getElementById('btnZoomOut').onclick = () => setZoom(view().zoom / 1.2);
 document.getElementById('btnReset').onclick = () => { view().x = 80; view().y = 60; view().zoom = 1; applyView(); };
-document.getElementById('btnFit').onclick = () => {
+function fitCanvas() {
   if (!S.doc.nodes.length) return;
   const xs = S.doc.nodes.map((n) => n.x);
   const ys = S.doc.nodes.map((n) => n.y);
@@ -1222,8 +1920,21 @@ document.getElementById('btnFit').onclick = () => {
   view().x = (viewport.clientWidth - (maxX - minX) * z) / 2 - minX * z;
   view().y = (viewport.clientHeight - (maxY - minY) * z) / 2 - minY * z;
   applyView();
-};
+}
+document.getElementById('btnFit').onclick = fitCanvas;
 document.getElementById('btnInsClose').onclick = () => { clearSelection(); };
+
+document.getElementById('docName').addEventListener('input', () => { S.doc.name = document.getElementById('docName').value; markDirty(); updateStatus(); });
+
+document.addEventListener('focusin', (e) => {
+  if (!S.doc || S.editBefore) return;
+  if (e.target.matches('textarea, input, select')) S.editBefore = snapshotString();
+});
+document.addEventListener('focusout', (e) => {
+  if (e.target.matches('textarea, input, select')) finishTrackedEdit();
+});
+
+window.addEventListener('beforeunload', () => persistAutoSave());
 
 /* ---------------- 启动 ---------------- */
 (async function init() {
@@ -1234,9 +1945,24 @@ document.getElementById('btnInsClose').onclick = () => { clearSelection(); };
   } catch (err) {
     msg('读不到 /api/state：' + err.message + '（服务没起？）', 'err');
   }
-  adoptDoc(blankDoc());
-  // 首次进来给一个提示性的空画布
-  msg('双击或右键空白处新建节点 · 从节点右侧圆点拖到另一个节点建连线 · Ctrl+S 保存');
+  let restored = false;
+  try {
+    const saved = JSON.parse(localStorage.getItem(AUTO_KEY) || 'null');
+    if (saved && saved.doc && Array.isArray(saved.doc.nodes)) {
+      S.autoSavedAt = saved.savedAt || null;
+      adoptDoc(saved.doc, { dirty: Boolean(saved.dirty), resume: true });
+      restored = true;
+      msg(`已恢复自动保存 · ${saved.doc.nodes.length} 节点${saved.savedAt ? ' · ' + formatClock(saved.savedAt) : ''}`, 'ok');
+    }
+  } catch (err) {
+    localStorage.removeItem(AUTO_KEY);
+    msg('自动保存损坏，已从空白画布启动：' + err.message, 'err');
+  }
+  if (!restored) {
+    adoptDoc(blankDoc(), { dirty: false, resume: false });
+    msg('双击或右键空白处新建节点 · Ctrl+Z 撤销 · 自动保存已开启');
+  }
+  try { await loadProjectsCanvas(); } catch (err) { msg('项目资产加载失败：' + err.message, 'err'); }
 })();
 </script>
 </body>

@@ -11,7 +11,7 @@ agent_created: true
 
 # 火山方舟本地控制台：从零到可用
 
-交付物固定为同一形态：一个**零依赖 Node 项目**，既能在终端 `ark video "..."` 出片，也能 `ark ui` 起一个本地网页控制台（`ark ui` 默认 `127.0.0.1:5173`，`start-ui.bat` 固定 5199 并自动开浏览器，Windows 双击即用），网页与 CLI 共享同一套校验和组包代码。
+交付物固定为同一形态：一个**零依赖 Node 项目**，既能在终端 `ark video "..."` 出片，也能 `ark ui` 起一个本地网页控制台（`ark ui` 默认 `127.0.0.1:5173`，`start-ui.bat` 固定 5299 并自动开浏览器，Windows 双击即用），网页与 CLI 共享同一套校验和组包代码。
 
 两条路径，按情况选：
 
@@ -59,14 +59,14 @@ node bin/ark.js config set api-key sk-你的Key
 node scripts/verify.mjs "D:/path/to/my-ark-console"
 
 # 4) 起控制台
-node bin/ark.js ui --port 5199 --open
+node bin/ark.js ui --port 5299 --open
 ```
 
 **只需要改三处**，其余不要动：
 
 | 改什么 | 位置 | 说明 |
 |---|---|---|
-| 默认端口 | `start-ui.bat` 的 `--port`、`scripts/scaffold.mjs` 传参 | 5199 被占就换 5200+ |
+| 默认端口 | `start-ui.bat` 的 `--port`、`scripts/scaffold.mjs` 传参 | 5299 被占就换 5300+ |
 | 模型与价格 | `src/models.js` | 唯一事实来源；ID/价格会随时间变，用官方文档核对后再改 |
 | 预设文案 | `src/presets.js` | 白模/绿幕提示词骨架，按自己主体改占位符 |
 
@@ -141,7 +141,7 @@ CLI 与网页**共用这一个函数**（`server.js` 直接 `import`，不许重
 
 关键设计：`GET /api/state` 把模型、分辨率、价格、任务类型、能力开关**一次性下发给前端**，前端不许硬编码模型 ID 或价格。加一个模型只改 `models.js`，页面自动多一个选项。
 
-**完成判据**：`curl 127.0.0.1:5199/api/state` 返回非空且含全部模型；页面能提交一条真实任务、看到轮询状态、播放并下载产物。
+**完成判据**：`curl 127.0.0.1:5299/api/state` 返回非空且含全部模型；页面能提交一条真实任务、看到轮询状态、播放并下载产物。
 
 ### P6 生图、素材、预设（按需增补，顺序无关）
 

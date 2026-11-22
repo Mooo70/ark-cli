@@ -8,20 +8,34 @@ import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, e
 import { normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { probeVideo } from './probe.js';
 import { presetList } from './presets.js';
-import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, slugify, stamp, waitTask } from './ark.js';
+import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, queryTask, slugify, stamp, waitTask } from './ark.js';
 import { normalizeVideoOptions } from './cli.js';
 import { buildVideoContext, optimizePrompt, resolveLlmTarget } from './prompt.js';
 import { BALANCE_THRESHOLD, buildAccountReport, resolveAccessKey } from './account.js';
+import { DEFAULT_PROVIDER, providerList, resolveProvider } from './providers.js';
+import {
+  createProject,
+  ensureDefaultProject,
+  listAssets,
+  listProjects,
+  listWorkflowTemplates,
+  readProject,
+  readWorkflowTemplate,
+  saveWorkflowTemplate,
+  upsertAsset,
+} from './workspace.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WEB_DIR = path.join(HERE, '..', 'web');
 const MIME_WEB = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml' };
 
-/** 内存任务表：进程重启即丢，够本地用。 */
+/** 内存任务表：进程内追踪；缺项时可凭 task id 从官方 GET 恢复。 */
 const tasks = new Map();
 const OUTPUT_DIR = path.resolve(process.env.ARK_OUTPUT_DIR || 'output');
 /** 画布文档目录：一个画布一个 JSON，纯前端状态，服务端只负责存取。 */
 const CANVAS_DIR = path.resolve(process.env.ARK_CANVAS_DIR || 'canvas');
+const PROJECT_DIR = path.resolve(process.env.ARK_PROJECT_DIR || 'projects');
+const WORKFLOW_DIR = path.resolve(process.env.ARK_WORKFLOW_DIR || 'workflows');
 
 /** 画布名消毒：只允许中英文数字与 . _ - 空格，拒绝任何路径成分。 */
 function safeCanvasName(raw) {
@@ -86,6 +100,7 @@ function localizeRef(v) {
 
 function modelList() {
   return Object.entries(MODELS).map(([key, m]) => ({
+    provider: DEFAULT_PROVIDER,
     key,
     label: m.label,
     id: m.id,
@@ -100,6 +115,7 @@ function modelList() {
 
 function imageModelList() {
   return Object.entries(IMAGE_MODELS).map(([key, m]) => ({
+    provider: DEFAULT_PROVIDER,
     key,
     label: m.label,
     id: m.id,
@@ -115,6 +131,7 @@ function imageModelList() {
 function llmModelList() {
   const cur = resolveLlmTarget();
   return Object.entries(LLM_MODELS).map(([key, m]) => ({
+    provider: DEFAULT_PROVIDER,
     key,
     label: m.label,
     id: m.id,
@@ -130,6 +147,7 @@ function keyHintOf(key) {
 
 async function runTaskInBackground({ id, apiKey, opts, payload }) {
   const entry = tasks.get(id);
+  let remoteSucceeded = false;
   try {
     const task = await waitTask({
       apiKey,
@@ -143,8 +161,10 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
     if (task.status !== 'succeeded') {
       entry.status = task.status;
       entry.error = task.error?.message || task.error?.code || task.status;
+      entry.finishedAt = Date.now();
       return;
     }
+    remoteSucceeded = true;
     const url = task.content?.video_url;
     if (!url) throw new Error('任务成功但没有 video_url');
     const filename = `${slugify(opts.prompt || 'video')}-${stamp()}.mp4`;
@@ -169,13 +189,89 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
       }
     }
   } catch (err) {
-    entry.status = entry.status === 'succeeded' ? 'failed' : entry.status;
+    // 查询超时或临时网络错误不等于远端任务失败。清掉内存项后，
+    // 下一次 GET 会凭 task id 再向官方接口续查。
+    if (!remoteSucceeded) {
+      tasks.delete(id);
+      return;
+    }
+    entry.status = 'failed';
     entry.error = err.message;
     entry.finishedAt = Date.now();
   }
 }
 
+/**
+ * 页面自动保存里会留下 task id。服务端若刚好重启，内存任务表已空，
+ * 这里用官方 GET 恢复状态；绝不重新 POST，避免重复计费。
+ */
+async function recoverTaskFromRemote({ id, apiKey }) {
+  const task = await queryTask({ apiKey, id });
+  const entry = {
+    id,
+    status: task.status || 'unknown',
+    createdAt: Number(task.created_at || 0) * 1000 || Date.now(),
+    updatedAt: Number(task.updated_at || 0) * 1000 || Date.now(),
+    model: task.model || null,
+    estimate: null,
+    draft: Boolean(task.draft),
+    draftFrom: null,
+    prompt: '',
+    recovered: true,
+  };
+  tasks.set(id, entry);
+  if (!['succeeded', 'failed', 'cancelled', 'expired'].includes(task.status)) {
+    runTaskInBackground({ id, apiKey, opts: { prompt: `恢复任务-${id}` }, payload: null });
+    return entry;
+  }
+  if (task.status !== 'succeeded') {
+    entry.error = task.error?.message || task.error?.code || task.status;
+    entry.finishedAt = Date.now();
+    return entry;
+  }
+  const remoteUrl = task.content?.video_url;
+  if (!remoteUrl) {
+    entry.status = 'failed';
+    entry.error = '任务成功但没有 video_url';
+    return entry;
+  }
+  const ext = /\.mov(?:$|\?)/i.test(remoteUrl) ? '.mov' : '.mp4';
+  const filename = `恢复任务-${id}${ext}`;
+  let saved;
+  try {
+    saved = await download(remoteUrl, OUTPUT_DIR, filename);
+  } catch (err) {
+    entry.status = 'failed';
+    entry.error = `任务已成功，但下载产物失败：${err.message}`;
+    entry.remoteUrl = remoteUrl;
+    entry.finishedAt = Date.now();
+    return entry;
+  }
+  entry.file = filename;
+  entry.path = saved;
+  entry.remoteUrl = remoteUrl;
+  entry.finishedAt = Date.now();
+  entry.resolution = task.resolution;
+  entry.ratio = task.ratio;
+  entry.duration = task.duration;
+  entry.framespersecond = task.framespersecond;
+  if (task.content?.last_frame_url) {
+    try {
+      entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, '-lastframe.png'));
+    } catch {
+      /* 尾帧恢复失败不影响主产物 */
+    }
+  }
+  return entry;
+}
+
 async function handleCreate(body) {
+  let provider;
+  try {
+    provider = resolveProvider(body.provider, 'video');
+  } catch (err) {
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+  }
   const firstFrame = localizeRef(body.firstFrame);
   const lastFrame = localizeRef(body.lastFrame);
   const refImages = (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef);
@@ -248,6 +344,7 @@ async function handleCreate(body) {
 
   tasks.set(id, {
     id,
+    provider: provider.key,
     status: 'queued',
     createdAt: Date.now(),
     model: opts.modelId,
@@ -261,11 +358,17 @@ async function handleCreate(body) {
   tasks.get(id).estimate = estimate;
   runTaskInBackground({ id, apiKey, opts, payload });
 
-  return { code: 200, body: { ok: true, id, estimate } };
+  return { code: 200, body: { ok: true, id, provider: provider.key, estimate } };
 }
 
 /** 生图：同步等待结果（通常 10–40s），不写任务表。 */
 async function handleImage(body) {
+  let provider;
+  try {
+    provider = resolveProvider(body.provider, 'image');
+  } catch (err) {
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+  }
   let opts;
   try {
     opts = normalizeImageOptions({
@@ -300,6 +403,7 @@ async function handleImage(body) {
       code: 200,
       body: {
         ok: true,
+        provider: provider.key,
         ...result,
         files: result.files.map((f) => ({
           ...f,
@@ -314,6 +418,12 @@ async function handleImage(body) {
 
 /** 多模型对比：{ prompt, models: ['seedream-4.0', ...], size, ratio, refImages } */
 async function handleImageCompare(body) {
+  let provider;
+  try {
+    provider = resolveProvider(body.provider, 'image');
+  } catch (err) {
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+  }
   const keys = (Array.isArray(body.models) ? body.models : []).filter(Boolean).slice(0, 4);
   if (keys.length < 2) return { code: 400, body: { ok: false, error: '对比至少需要 2 个模型' } };
 
@@ -352,6 +462,7 @@ async function handleImageCompare(body) {
       code: 200,
       body: {
         ok: true,
+        provider: provider.key,
         ...result,
         files: result.files.map(wrap),
         groups: result.groups.map((g) => ({ ...g, files: g.files.map(wrap) })),
@@ -461,6 +572,8 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
           hasKey: Boolean(key),
           keyHint: envKey ? '来自环境变量' : keyHintOf(cfg.apiKey),
           baseUrl: BASE_URL,
+          defaultProvider: DEFAULT_PROVIDER,
+          providers: providerList(),
           defaultModel: DEFAULT_MODEL,
           models: modelList(),
           defaultImageModel: DEFAULT_IMAGE_MODEL,
@@ -579,7 +692,7 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err.message });
         }
-        const ctx = buildVideoContext({
+        let ctx = buildVideoContext({
           model: body.model,
           resolution: body.resolution,
           ratio: body.ratio,
@@ -591,6 +704,9 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
           refVideoCount: body.refVideoCount,
           refAudioCount: body.refAudioCount,
         });
+        const lockedTerms = (Array.isArray(body.lockedTerms) ? body.lockedTerms : [])
+          .map((x) => String(x).trim()).filter(Boolean).slice(0, 30);
+        if (lockedTerms.length) ctx += `\n必须原样保留以下内容，不得改写或删除：${lockedTerms.join('、')}`;
         try {
           const r = await optimizePrompt({ apiKey, prompt: text, context: ctx, llm: body.llm || undefined });
           return sendJson(res, 200, {
@@ -652,9 +768,84 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
 
       if (req.method === 'GET' && p.startsWith('/api/task/')) {
         const id = decodeURIComponent(p.slice('/api/task/'.length));
-        const entry = tasks.get(id);
-        if (!entry) return sendJson(res, 404, { status: 'unknown', error: '没有这个任务（服务重启会清空内存任务表）' });
+        let entry = tasks.get(id);
+        if (!entry) {
+          let apiKey;
+          try {
+            apiKey = resolveApiKey().key;
+            entry = await recoverTaskFromRemote({ id, apiKey });
+          } catch (err) {
+            return sendJson(res, err.status === 404 ? 404 : 502, { status: 'unknown', error: `任务续查失败：${err.message}` });
+          }
+        }
         return sendJson(res, 200, entry);
+      }
+
+      /* ---------- 项目、资产与工作流模板 ---------- */
+      if (req.method === 'GET' && p === '/api/projects') {
+        ensureDefaultProject(PROJECT_DIR);
+        return sendJson(res, 200, { ok: true, items: listProjects(PROJECT_DIR) });
+      }
+
+      if (req.method === 'POST' && p === '/api/projects') {
+        const body = await readBody(req, 1 * 1024 * 1024);
+        const name = String(body.name || '').trim();
+        if (!name) return sendJson(res, 400, { ok: false, error: '项目名称不能为空' });
+        const project = createProject(PROJECT_DIR, name);
+        return sendJson(res, 200, { ok: true, project });
+      }
+
+      if (req.method === 'GET' && p === '/api/project') {
+        const id = url.searchParams.get('id') || 'default';
+        const project = readProject(PROJECT_DIR, id) || (id === 'default' ? ensureDefaultProject(PROJECT_DIR) : null);
+        if (!project) return sendJson(res, 404, { ok: false, error: '项目不存在' });
+        return sendJson(res, 200, { ok: true, project });
+      }
+
+      if (req.method === 'GET' && p === '/api/assets') {
+        try {
+          const projectId = url.searchParams.get('projectId') || 'default';
+          const items = listAssets(PROJECT_DIR, projectId, {
+            q: url.searchParams.get('q') || '',
+            type: url.searchParams.get('type') || 'all',
+            favorite: url.searchParams.get('favorite') === '1',
+          });
+          return sendJson(res, 200, { ok: true, projectId, items });
+        } catch (err) {
+          return sendJson(res, 404, { ok: false, error: err.message });
+        }
+      }
+
+      if (req.method === 'POST' && p === '/api/asset') {
+        const body = await readBody(req, 2 * 1024 * 1024);
+        try {
+          const projectId = body.projectId || 'default';
+          const asset = upsertAsset(PROJECT_DIR, projectId, body.asset || body);
+          return sendJson(res, 200, { ok: true, projectId, asset });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
+      }
+
+      if (req.method === 'GET' && p === '/api/workflow-templates') {
+        const projectId = url.searchParams.get('projectId') || '';
+        return sendJson(res, 200, { ok: true, items: listWorkflowTemplates(WORKFLOW_DIR, projectId || null) });
+      }
+
+      if (req.method === 'GET' && p === '/api/workflow-template') {
+        const item = readWorkflowTemplate(WORKFLOW_DIR, url.searchParams.get('id'));
+        if (!item) return sendJson(res, 404, { ok: false, error: '工作流模板不存在' });
+        return sendJson(res, 200, { ok: true, item });
+      }
+
+      if (req.method === 'POST' && p === '/api/workflow-template') {
+        const body = await readBody(req, 8 * 1024 * 1024);
+        try {
+          const item = saveWorkflowTemplate(WORKFLOW_DIR, body);
+          return sendJson(res, 200, { ok: true, item: { ...item, doc: undefined } });
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message });
+        }
       }
 
       /* ---------- 画布文档：服务端只做存取，不含业务逻辑 ---------- */
@@ -783,7 +974,7 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
   };
 
   (async () => {
-    for (let attempt = 0; attempt <= 10; attempt++) {
+    for (let attempt = 0; attempt <= 50; attempt++) {
       const target = port + attempt;
       try {
         await listenOn(target);
@@ -791,29 +982,39 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         if (open) openBrowser(`http://${host}:${target}/`);
         return;
       } catch (err) {
-        if (err.code !== 'EADDRINUSE') {
+        // EACCES = 端口落在 Windows 保留区间（Hyper-V / WinNAT 动态端口排除）。
+        // 这种端口 netstat 看不到占用，bind 直接被拒，必须和 EADDRINUSE 一样往后跳。
+        const reserved = err.code === 'EACCES';
+        if (err.code !== 'EADDRINUSE' && !reserved) {
           console.error('[ark ui] 启动失败：' + err.message);
           process.exit(1);
         }
-        const live = await probeArk(target);
-        if (live && attempt === 0) {
-          // 关键：不要静默加端口。用户会以为自己还在原端口，实际连的是旧进程。
-          console.log('');
-          console.log(`  ${target} 端口已有一个 ark 控制台在运行（pid ${live.pid || '?'}），直接复用它`);
-          console.log(`  地址   http://${host}:${target}`);
-          console.log(`  模型   ${live.models.length} 个视频 / ${live.imageModels.length} 个生图`);
-          console.log('');
-          console.log('  注意：那个进程跑的是它启动那一刻的 src/ 代码。如果你刚改过 src/，');
-          console.log('        它不会自动生效 —— 先关掉它（或结束上面那个 pid），再重新启动。');
-          console.log('');
-          if (open) openBrowser(`http://${host}:${target}/`);
-          return;
+        if (!reserved) {
+          const live = await probeArk(target);
+          if (live && attempt === 0) {
+            // 关键：不要静默加端口。用户会以为自己还在原端口，实际连的是旧进程。
+            console.log('');
+            console.log(`  ${target} 端口已有一个 ark 控制台在运行（pid ${live.pid || '?'}），直接复用它`);
+            console.log(`  地址   http://${host}:${target}`);
+            console.log(`  模型   ${live.models.length} 个视频 / ${live.imageModels.length} 个生图`);
+            console.log('');
+            console.log('  注意：那个进程跑的是它启动那一刻的 src/ 代码。如果你刚改过 src/，');
+            console.log('        它不会自动生效 —— 先关掉它（或结束上面那个 pid），再重新启动。');
+            console.log('');
+            if (open) openBrowser(`http://${host}:${target}/`);
+            return;
+          }
         }
-        if (attempt === 10) {
-          console.error(`[ark ui] ${port}~${port + 10} 端口都被占用，放弃启动`);
+        if (attempt === 50) {
+          console.error(`[ark ui] ${port}~${port + 50} 都不可用，放弃启动`);
           process.exit(1);
         }
-        console.log(`  端口 ${target} 被其他程序占用，改用 ${target + 1}`);
+        if (reserved) {
+          // 系统保留区往往是一整段，逐个打印会刷屏，只在第一跳提示一次
+          if (attempt === 0) console.log(`  端口 ${target} 起被系统保留（EACCES），正在往后找可用端口…`);
+        } else {
+          console.log(`  端口 ${target} 被其他程序占用，改用 ${target + 1}`);
+        }
       }
     }
   })();

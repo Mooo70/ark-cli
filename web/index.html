@@ -334,6 +334,45 @@
   }
   .histitem .hm { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; font-size: 10.5px; color: var(--dim); }
   .histitem .hm b { color: var(--accent); font-weight: 500; }
+
+  /* ---------- 项目 / 资产 / 自然引用 ---------- */
+  .project-actions { display: flex; gap: 6px; margin-top: 8px; }
+  .project-actions button { flex: 1; padding: 6px 8px; font-size: 11.5px; }
+  .lib-overlay { position: fixed; inset: 0; z-index: 80; background: #050609cc; display: none; align-items: stretch; justify-content: flex-end; }
+  .lib-overlay.on { display: flex; }
+  .lib-panel { width: min(760px, 92vw); height: 100%; background: var(--panel); border-left: 1px solid var(--line-2); padding: 18px; overflow: auto; box-shadow: -18px 0 50px #0008; }
+  .lib-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  .lib-head h2 { margin: 0; font-size: 15px; }
+  .lib-head button { margin-left: auto; }
+  .lib-tools { display: grid; grid-template-columns: minmax(0,1fr) 130px auto; gap: 8px; margin-bottom: 12px; }
+  .asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px,1fr)); gap: 9px; }
+  .asset-card { border: 1px solid var(--line); background: #0e1014; border-radius: 10px; padding: 10px; min-width: 0; }
+  .asset-card.fav { border-color: #695e34; }
+  .asset-card .asset-preview { width: 100%; height: 105px; object-fit: cover; background: #08090c; border-radius: 7px; margin-bottom: 8px; }
+  .asset-card video.asset-preview { object-fit: contain; }
+  .asset-top { display:flex;align-items:center;gap:6px;min-width:0 }
+  .asset-top b { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px }
+  .asset-type { font-size:9.5px;color:#b7c4ff;border:1px solid #3d4d82;border-radius:99px;padding:1px 6px;flex:none }
+  .asset-meta { color:var(--dim);font-size:10.5px;margin-top:5px;line-height:1.55;word-break:break-all }
+  .asset-acts { display:flex;gap:5px;flex-wrap:wrap;margin-top:8px }
+  .asset-acts button { font-size:10.5px;padding:4px 7px }
+  .asset-tags { color:#9aa7d4;font-size:10px;margin-top:5px }
+  .asset-create { border:1px solid var(--line);border-radius:10px;padding:10px;margin-bottom:12px;background:#0c0e12 }
+  .asset-create .row2 { display:grid;grid-template-columns:120px 1fr 1fr;gap:7px }
+  .mentionbox { position:absolute;z-index:70;display:none;min-width:240px;max-width:420px;max-height:220px;overflow:auto;background:#11141a;border:1px solid var(--line-2);border-radius:9px;box-shadow:0 12px 28px #0009;padding:5px }
+  .mentionbox.on { display:block }
+  .mentionitem { padding:7px 9px;border-radius:6px;cursor:pointer;font-size:11.5px;display:flex;gap:7px;align-items:center }
+  .mentionitem:hover { background:var(--accent-dim) }
+  .skillbar { display:flex;gap:5px;flex-wrap:wrap;margin-top:7px }
+  .skillbar button { font-size:10.5px;padding:4px 8px;border:1px solid var(--line);background:#0e1014;color:var(--muted);border-radius:6px;cursor:pointer }
+  .skillbar button:hover { color:var(--text);border-color:var(--accent) }
+  .batchbox { border:1px solid var(--line);border-radius:10px;background:#0c0e12;padding:10px 12px;margin-top:12px }
+  .batchgrid { display:grid;grid-template-columns:1fr 1fr;gap:10px }
+  .batchchoices { display:flex;gap:6px;flex-wrap:wrap;margin-top:6px }
+  .batchchoices label { font-size:10.5px;color:var(--muted);display:flex;gap:4px;align-items:center }
+  .budgetline { display:flex;align-items:center;gap:8px;margin-top:9px;flex-wrap:wrap }
+  .budgetline input { width:88px }
+  .budgetline .estimate { color:var(--warn);font-size:11px }
 </style>
 </head>
 <body>
@@ -346,6 +385,19 @@
     </div>
 
     <a href="/canvas" style="display:block;text-align:center;padding:7px;border:1px solid var(--accent);background:var(--accent-dim);border-radius:6px;color:var(--text);text-decoration:none;font-size:13px">打开画布 →</a>
+
+    <div class="sect">
+      <h3>项目与资产</h3>
+      <div class="card">
+        <select id="projectSelect" title="当前项目"></select>
+        <div class="project-actions">
+          <button class="ghost" id="projectNew" type="button">+ 项目</button>
+          <button class="ghost" id="assetOpen" type="button">资产库</button>
+        </div>
+        <div class="row" style="margin-top:8px"><span class="k">资产</span><span class="v" id="projectAssetCount">0</span></div>
+        <div class="row"><span class="k">项目花费</span><span class="v" id="projectSpend">¥0.00</span></div>
+      </div>
+    </div>
 
     <div class="sect">
       <h3>API Key</h3>
@@ -450,6 +502,15 @@
           <h2>提示词 <small>场景 → 动作三段 → 镜头质感 → 声音清单</small></h2>
           <div class="field">
             <textarea id="prompt" rows="7" placeholder="在这里写提示词，或给一张首帧图后留空"></textarea>
+            <div class="skillbar" data-target="prompt">
+              <button type="button" data-skill="storyboard">/创作分镜</button>
+              <button type="button" data-skill="character">/角色三视图</button>
+              <button type="button" data-skill="green">/绿幕</button>
+              <button type="button" data-skill="reverse">/视频反解</button>
+              <button type="button" data-skill="continuity">/连续镜头</button>
+              <span class="hint">输入 @ 可引用项目资产</span>
+            </div>
+            <input id="peLocks" type="text" placeholder="优化时锁定不可改内容：角色名、对白等，用逗号分隔" style="margin-top:7px" />
             <div style="display:flex;gap:8px;margin-top:8px;align-items:center;flex-wrap:wrap">
               <select id="tpl" style="width:auto;flex:none;font-size:11.5px;padding:6px 9px">
                 <option value="">提示词模板…</option>
@@ -469,8 +530,11 @@
           </div>
 
           <div class="field" id="peBox" style="display:none">
-            <div class="label"><b>优化结果</b><span id="peMeta"></span></div>
-            <div id="peText" style="white-space:pre-wrap;font-size:12.5px;line-height:1.7;background:#0e1014;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:280px;overflow:auto"></div>
+            <div class="label"><b>优化前后对比</b><span id="peMeta"></span></div>
+            <div class="grid2" style="gap:8px">
+              <div><div class="hint" style="margin-bottom:4px">原文</div><div id="peOriginal" style="white-space:pre-wrap;font-size:12px;line-height:1.7;background:#0e1014;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:280px;overflow:auto"></div></div>
+              <div><div class="hint" style="margin-bottom:4px">优化版</div><div id="peText" style="white-space:pre-wrap;font-size:12px;line-height:1.7;background:#0e1014;border:1px solid var(--line);border-radius:8px;padding:10px 12px;max-height:280px;overflow:auto"></div></div>
+            </div>
             <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center">
               <button class="ghost" id="peApply" type="button">采纳替换</button>
               <button class="ghost" id="peRetry" type="button">换一版</button>
@@ -595,6 +659,19 @@
             </details>
           </div>
 
+          <details class="batchbox" id="videoBatchBox">
+            <summary style="cursor:pointer;color:var(--muted);font-size:12px">批量生成 · 多模型 / 多分辨率 / 预算上限</summary>
+            <div class="batchgrid">
+              <div><div class="hint">模型</div><div class="batchchoices" id="batchModels"></div></div>
+              <div><div class="hint">分辨率</div><div class="batchchoices" id="batchRes"></div></div>
+            </div>
+            <div class="budgetline">
+              <span class="hint">消费上限 ¥</span><input id="batchBudget" type="text" value="20" />
+              <span class="estimate" id="batchEstimate">请选择组合</span>
+              <button class="ghost" id="batchRun" type="button">提交批量任务</button>
+            </div>
+          </details>
+
           <div class="runbar">
             <button class="primary" id="run">生成视频</button>
             <button class="ghost" id="cancel">重置</button>
@@ -666,6 +743,12 @@
               <input type="text" id="imgTplName" placeholder="模板名，回车确认" style="display:none;width:170px;font-size:11.5px;padding:6px 9px" />
             </div>
             <textarea id="imgPrompt" rows="7" placeholder="描述画面：主体、材质、光线、构图、背景。挂了参考图就描述「要改成什么样」。"></textarea>
+            <div class="skillbar" data-target="imgPrompt">
+              <button type="button" data-skill="character">/角色三视图</button>
+              <button type="button" data-skill="green">/绿幕</button>
+              <button type="button" data-skill="storyboard">/创作分镜</button>
+              <span class="hint">输入 @ 可引用项目资产</span>
+            </div>
             <div style="display:flex;gap:10px;margin-top:8px;align-items:center;flex-wrap:wrap">
               <span class="hint" id="imgCharCount">0 字</span>
               <span class="hint">挂了参考图会自动走图生图，不用切换模式</span>
@@ -717,6 +800,10 @@
             <button class="ghost" id="imgReset">重置</button>
             <span class="hint" id="imgRunHint"></span>
           </div>
+          <div class="budgetline">
+            <span class="hint">批量/对比消费上限 ¥</span><input id="imgBudget" type="text" value="10" />
+            <span class="estimate" id="imgBudgetHint">提交前会校验预计费用</span>
+          </div>
           <div class="toggles" id="imgCompareBox" style="display:none;margin-top:10px"></div>
         </div>
 
@@ -751,6 +838,28 @@
   </main>
 </div>
 
+<div class="lib-overlay" id="assetOverlay">
+  <div class="lib-panel">
+    <div class="lib-head"><h2>项目资产库</h2><span class="hint" id="assetProjectName"></span><button class="ghost" id="assetClose" type="button">关闭</button></div>
+    <div class="asset-create">
+      <div class="row2">
+        <select id="assetNewType"><option value="prompt">提示词</option><option value="character">角色</option><option value="scene">场景</option><option value="prop">道具</option><option value="image">图片 URL</option><option value="video">视频 URL</option><option value="audio">音频 URL</option></select>
+        <input id="assetNewName" type="text" placeholder="资产名称，例如：女主 / 场景A" />
+        <input id="assetNewTags" type="text" placeholder="标签，用逗号分隔" />
+      </div>
+      <textarea id="assetNewContent" rows="3" placeholder="文字内容或 http(s) / 本地产物 URL"></textarea>
+      <div style="display:flex;gap:8px;margin-top:7px"><button class="ghost" id="assetCreate" type="button">添加资产</button><span class="hint">媒体 URL 可直接引用；生成结果会自动进入当前项目。</span></div>
+    </div>
+    <div class="lib-tools">
+      <input id="assetSearch" type="text" placeholder="搜索名称、提示词、标签…" />
+      <select id="assetType"><option value="all">全部类型</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option><option value="prompt">提示词</option><option value="character">角色</option><option value="scene">场景</option><option value="prop">道具</option></select>
+      <label class="tg"><input type="checkbox" id="assetFavoriteOnly" /> 只看收藏</label>
+    </div>
+    <div class="asset-grid" id="assetGrid"><div class="empty">加载中…</div></div>
+  </div>
+</div>
+<div class="mentionbox" id="mentionBox"></div>
+
 <script>
 const $ = (id) => document.getElementById(id);
 
@@ -761,6 +870,12 @@ let refImages = [];   // data URL 数组
 let refVideos = [];   // {value, label}
 let refAudios = [];
 let timer = null, startedAt = 0;
+let appState = null;
+let projects = [];
+let projectAssets = [];
+let activeProjectId = localStorage.getItem('ark.activeProject.v1') || 'default';
+const ACTIVE_PROVIDER = 'volcengine';
+const pendingTaskMeta = new Map();
 
 function log(msg, cls = '') {
   const el = document.createElement('div');
@@ -772,6 +887,180 @@ function log(msg, cls = '') {
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+
+async function apiJson(path, opts) {
+  const r = await fetch(path, opts);
+  let j = null;
+  try { j = await r.json(); } catch { /* 非 JSON */ }
+  if (!r.ok || (j && j.ok === false)) throw new Error((j && (j.error || j.message)) || `HTTP ${r.status}`);
+  return j;
+}
+
+function activeProject() { return projects.find((p) => p.id === activeProjectId) || projects[0] || null; }
+
+async function loadProjects() {
+  const r = await apiJson('/api/projects');
+  projects = r.items || [];
+  if (!projects.some((p) => p.id === activeProjectId)) activeProjectId = projects[0]?.id || 'default';
+  localStorage.setItem('ark.activeProject.v1', activeProjectId);
+  $('projectSelect').innerHTML = projects.map((p) => `<option value="${escapeHtml(p.id)}">${escapeHtml(p.name)}</option>`).join('');
+  $('projectSelect').value = activeProjectId;
+  const p = activeProject();
+  $('projectAssetCount').textContent = p ? p.assetCount : 0;
+  $('projectSpend').textContent = `¥${Number(p?.spend || 0).toFixed(2)}`;
+  await loadAssets();
+}
+
+async function loadAssets() {
+  const r = await apiJson('/api/assets?projectId=' + encodeURIComponent(activeProjectId));
+  projectAssets = r.items || [];
+  renderAssetGrid();
+  const p = activeProject();
+  $('assetProjectName').textContent = p ? `当前：${p.name}` : '';
+}
+
+async function saveAsset(asset) {
+  const r = await apiJson('/api/asset', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectId: activeProjectId, asset }),
+  });
+  const i = projectAssets.findIndex((x) => x.id === r.asset.id);
+  if (i >= 0) projectAssets[i] = r.asset; else projectAssets.unshift(r.asset);
+  await loadProjects();
+  return r.asset;
+}
+
+function assetToken(a) { return '@' + String(a.name || '').replace(/\s+/g, '_'); }
+
+function insertAtCursor(input, text) {
+  const start = input.selectionStart ?? input.value.length;
+  const end = input.selectionEnd ?? start;
+  input.value = input.value.slice(0, start) + text + input.value.slice(end);
+  input.selectionStart = input.selectionEnd = start + text.length;
+  input.focus();
+  input.dispatchEvent(new Event('input'));
+}
+
+function resolveAssetMentions(text) {
+  let prompt = String(text || '');
+  const refs = { images: [], videos: [], audios: [], usedIds: [] };
+  const sorted = [...projectAssets].sort((a, b) => String(b.name).length - String(a.name).length);
+  for (const a of sorted) {
+    const token = assetToken(a);
+    if (!prompt.includes(token)) continue;
+    refs.usedIds.push(a.id);
+    if (['prompt', 'character', 'scene', 'prop'].includes(a.type)) {
+      const content = a.text || a.prompt || a.name;
+      prompt = prompt.split(token).join(`[${a.name}：${content}]`);
+    } else if (a.type === 'image' && a.url) refs.images.push(a.url);
+    else if (a.type === 'video' && a.url) refs.videos.push(a.url);
+    else if (a.type === 'audio' && a.url) refs.audios.push(a.url);
+  }
+  return { prompt, ...refs };
+}
+
+function renderAssetGrid() {
+  if (!$('assetGrid')) return;
+  const q = $('assetSearch')?.value.trim().toLowerCase() || '';
+  const type = $('assetType')?.value || 'all';
+  const favOnly = Boolean($('assetFavoriteOnly')?.checked);
+  const list = projectAssets.filter((a) => (type === 'all' || a.type === type) && (!favOnly || a.favorite) && (!q || [a.name, a.text, a.prompt, ...(a.tags || [])].join(' ').toLowerCase().includes(q)));
+  if (!list.length) { $('assetGrid').innerHTML = '<div class="empty">没有匹配资产。生成结果会自动进入这里，也可以在上方添加角色、场景、道具或媒体 URL。</div>'; return; }
+  $('assetGrid').innerHTML = list.map((a) => {
+    const preview = a.url && a.type === 'image' ? `<img class="asset-preview" src="${escapeHtml(a.url)}" alt="" />`
+      : a.url && a.type === 'video' ? `<video class="asset-preview" src="${escapeHtml(a.url)}" muted preload="metadata"></video>` : '';
+    const text = a.text || a.prompt || a.url || '';
+    return `<div class="asset-card ${a.favorite ? 'fav' : ''}" data-aid="${escapeHtml(a.id)}">
+      ${preview}<div class="asset-top"><span class="asset-type">${escapeHtml(a.type)}</span><b>${escapeHtml(a.name)}</b></div>
+      <div class="asset-meta">${escapeHtml(text.slice(0, 140))}</div>
+      ${(a.tags || []).length ? `<div class="asset-tags">${a.tags.map((t) => '#' + escapeHtml(t)).join(' ')}</div>` : ''}
+      <div class="asset-acts"><button class="ghost a-insert" type="button">插入 ${escapeHtml(assetToken(a))}</button>${a.url ? '<button class="ghost a-use" type="button">用作参考</button>' : ''}<button class="ghost a-fav" type="button">${a.favorite ? '★ 已收藏' : '☆ 收藏'}</button></div>
+    </div>`;
+  }).join('');
+  $('assetGrid').querySelectorAll('.asset-card').forEach((card) => {
+    const a = projectAssets.find((x) => x.id === card.dataset.aid);
+    card.querySelector('.a-insert').onclick = () => {
+      const target = currentView === 'image' ? $('imgPrompt') : $('prompt');
+      insertAtCursor(target, (target.value && !/\s$/.test(target.value) ? ' ' : '') + assetToken(a) + ' ');
+      $('assetOverlay').classList.remove('on');
+    };
+    const use = card.querySelector('.a-use');
+    if (use) use.onclick = () => useAssetAsReference(a);
+    card.querySelector('.a-fav').onclick = async () => { await saveAsset({ ...a, favorite: !a.favorite }); };
+  });
+}
+
+function useAssetAsReference(a) {
+  if (!a.url) return;
+  if (currentView === 'image') {
+    imgRefs.push(a.url); renderImgRefs(); imgLog(`已引用资产：${a.name}`, 'ok');
+  } else if (a.type === 'image') {
+    refImages.push(a.url); renderRefImages(); log(`已引用图片资产：${a.name}`, 'ok');
+  } else if (a.type === 'video') {
+    refVideos.push({ value: a.url, label: a.name, name: a.name }); renderRefList('video'); log(`已引用视频资产：${a.name}`, 'ok');
+  } else if (a.type === 'audio') {
+    refAudios.push({ value: a.url, label: a.name, name: a.name }); renderRefList('audio'); log(`已引用音频资产：${a.name}`, 'ok');
+  }
+  saveAsset({ ...a, lastUsedAt: new Date().toISOString() }).catch(() => {});
+  $('assetOverlay').classList.remove('on');
+}
+
+const SKILLS = {
+  storyboard: '分镜规划：\n镜头1｜景别：｜主体：｜动作：｜运镜：｜声音：\n镜头2｜景别：｜主体：｜动作：｜运镜：｜声音：',
+  character: '角色三视图：@角色，正面、侧面、背面，同一服装、发型与面部特征，纯色背景，统一比例。',
+  green: '绿幕素材：主体边缘清晰，均匀纯绿色背景，无绿色反光，固定机位，完整动作。',
+  reverse: '视频反解：分析主体、场景、光线、镜头运动、动作节奏、声音，并输出可复现的时间段提示词。',
+  continuity: '连续镜头：沿用上一镜头尾帧，保持@角色与@场景一致，动作自然接续，光线与机位连续。',
+};
+
+document.querySelectorAll('.skillbar button[data-skill]').forEach((b) => {
+  b.onclick = () => insertAtCursor($(b.closest('.skillbar').dataset.target), SKILLS[b.dataset.skill] + '\n');
+});
+
+function bindMentions(input) {
+  input.addEventListener('input', () => {
+    const before = input.value.slice(0, input.selectionStart ?? input.value.length);
+    const m = before.match(/@([^\s@]*)$/);
+    const box = $('mentionBox');
+    if (!m) { box.classList.remove('on'); return; }
+    const q = m[1].toLowerCase();
+    const hits = projectAssets.filter((a) => assetToken(a).slice(1).toLowerCase().includes(q)).slice(0, 8);
+    if (!hits.length) { box.classList.remove('on'); return; }
+    const r = input.getBoundingClientRect();
+    box.style.left = Math.min(r.left, innerWidth - 430) + 'px'; box.style.top = Math.min(r.bottom + 4, innerHeight - 230) + 'px';
+    box.innerHTML = hits.map((a) => `<div class="mentionitem" data-aid="${escapeHtml(a.id)}"><span class="asset-type">${escapeHtml(a.type)}</span><b>${escapeHtml(a.name)}</b><span class="hint">${escapeHtml(assetToken(a))}</span></div>`).join('');
+    box.classList.add('on');
+    box.querySelectorAll('.mentionitem').forEach((item) => item.onmousedown = (e) => {
+      e.preventDefault(); const a = projectAssets.find((x) => x.id === item.dataset.aid);
+      const end = input.selectionStart; const start = end - m[0].length;
+      input.value = input.value.slice(0, start) + assetToken(a) + ' ' + input.value.slice(end);
+      input.selectionStart = input.selectionEnd = start + assetToken(a).length + 1;
+      input.dispatchEvent(new Event('input')); box.classList.remove('on'); input.focus();
+    });
+  });
+  input.addEventListener('blur', () => setTimeout(() => $('mentionBox').classList.remove('on'), 120));
+}
+
+bindMentions($('prompt'));
+bindMentions($('imgPrompt'));
+
+$('projectSelect').onchange = async (e) => { activeProjectId = e.target.value; localStorage.setItem('ark.activeProject.v1', activeProjectId); await loadProjects(); };
+$('projectNew').onclick = async () => {
+  const name = prompt('新项目名称'); if (!name || !name.trim()) return;
+  const r = await apiJson('/api/projects', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: name.trim() }) });
+  activeProjectId = r.project.id; await loadProjects();
+};
+$('assetOpen').onclick = async () => { await loadAssets(); $('assetOverlay').classList.add('on'); };
+$('assetClose').onclick = () => $('assetOverlay').classList.remove('on');
+$('assetOverlay').onclick = (e) => { if (e.target === $('assetOverlay')) $('assetOverlay').classList.remove('on'); };
+$('assetSearch').oninput = renderAssetGrid; $('assetType').onchange = renderAssetGrid; $('assetFavoriteOnly').onchange = renderAssetGrid;
+$('assetCreate').onclick = async () => {
+  const type = $('assetNewType').value; const name = $('assetNewName').value.trim(); const content = $('assetNewContent').value.trim();
+  if (!name || !content) return alert('请填写资产名称和内容/URL');
+  const media = ['image', 'video', 'audio'].includes(type);
+  await saveAsset({ type, name, tags: $('assetNewTags').value, ...(media ? { url: content } : { text: content }), source: { kind: 'manual' } });
+  $('assetNewName').value = ''; $('assetNewTags').value = ''; $('assetNewContent').value = ''; renderAssetGrid();
+};
 function chipGroup(container, values, active, onPick, suffixFn) {
   container.innerHTML = '';
   values.forEach((v) => {
@@ -786,6 +1075,115 @@ function chipGroup(container, values, active, onPick, suffixFn) {
 }
 
 function modelOf(key) { return models.find((m) => m.key === key); }
+
+function buildVideoBody(overrides = {}) {
+  const mentions = resolveAssetMentions($('prompt').value.trim());
+  return {
+    provider: overrides.provider || ACTIVE_PROVIDER,
+    prompt: mentions.prompt || '',
+    model: overrides.model || cur.model,
+    resolution: overrides.resolution || (draftOn() && draftSupported() ? '480p' : cur.resolution),
+    ratio: frames.first ? 'adaptive' : cur.ratio,
+    duration: Number(cur.duration),
+    generateAudio: $('genAudio').checked,
+    watermark: $('watermark').checked,
+    draft: $('draft').checked,
+    taskType: cur.taskType,
+    firstFrame: frames.first,
+    lastFrame: frames.last,
+    refImages: [...new Set([...refImages, ...mentions.images])],
+    refVideos: [...refVideos.map((x) => x.value), ...mentions.videos],
+    refAudios: [...refAudios.map((x) => x.value), ...mentions.audios],
+    cameraFixed: $('advCamera').checked,
+    returnLastFrame: $('advLastFrame').checked,
+    outputFormat: $('advFormat').value || undefined,
+    callbackUrl: $('advCallback').value.trim() || undefined,
+    safetyIdentifier: $('advSafety').value.trim() || undefined,
+    seed: $('advSeed').value.trim() || undefined,
+    priority: $('advPriority').value.trim() || undefined,
+    executionExpiresAfter: $('advExpires').value.trim() ? Number($('advExpires').value.trim()) * 3600 : undefined,
+    _assetIds: mentions.usedIds,
+  };
+}
+
+function batchPlans() {
+  const selectedModels = [...document.querySelectorAll('#batchModels input:checked')].map((x) => x.value);
+  const selectedRes = [...document.querySelectorAll('#batchRes input:checked')].map((x) => x.value);
+  const plans = [];
+  for (const key of selectedModels) {
+    const m = modelOf(key);
+    for (const resolution of selectedRes) if ((m.resolutions || []).includes(resolution)) plans.push({ model: key, resolution });
+  }
+  return plans;
+}
+
+function estimateVideoPlan(plan) {
+  const m = modelOf(plan.model); const rate = m?.pricePerSecond?.[plan.resolution];
+  return rate && cur.duration !== -1 ? rate * Number(cur.duration) : 0;
+}
+
+function updateBatchEstimate() {
+  const plans = batchPlans(); const total = plans.reduce((s, p) => s + estimateVideoPlan(p), 0);
+  $('batchEstimate').textContent = plans.length ? `${plans.length} 个任务 · 预计 ¥${total.toFixed(2)}` : '请选择组合';
+  return { plans, total };
+}
+
+function renderBatchOptions() {
+  $('batchModels').innerHTML = models.map((m) => `<label><input type="checkbox" value="${escapeHtml(m.key)}" ${m.key === cur.model ? 'checked' : ''} />${escapeHtml(m.label.replace('Doubao-', ''))}</label>`).join('');
+  const resolutions = [...new Set(models.flatMap((m) => m.resolutions || []))];
+  $('batchRes').innerHTML = resolutions.map((r) => `<label><input type="checkbox" value="${escapeHtml(r)}" ${r === cur.resolution ? 'checked' : ''} />${escapeHtml(r)}</label>`).join('');
+  document.querySelectorAll('#batchModels input,#batchRes input').forEach((x) => x.onchange = updateBatchEstimate);
+  $('batchBudget').oninput = updateBatchEstimate;
+  updateBatchEstimate();
+}
+
+async function recordVideoAsset(id, t, meta) {
+  if (!t.file) return;
+  const url = '/api/file/' + encodeURIComponent(t.file);
+  await saveAsset({
+    type: 'video', name: t.file, url, provider: meta.provider || ACTIVE_PROVIDER, model: meta.model,
+    prompt: meta.prompt, params: { resolution: t.resolution || meta.resolution, ratio: t.ratio || meta.ratio, duration: t.duration || meta.duration },
+    cost: meta.cost ?? null, upstreamIds: meta.assetIds || [], source: { kind: 'generation', taskId: id },
+  });
+}
+
+async function trackBatchTask(id, meta) {
+  let delay = 2500;
+  while (true) {
+    await new Promise((r) => setTimeout(r, delay));
+    let t;
+    try { t = await apiJson('/api/task/' + encodeURIComponent(id)); } catch (err) { log(`批量任务 ${id.slice(0, 10)} 续查暂停：${err.message}`, 'err'); return; }
+    if (['succeeded', 'failed', 'cancelled', 'expired'].includes(t.status)) {
+      if (t.status === 'succeeded') { log(`批量完成：${meta.model} ${meta.resolution} · ${t.file || id}`, 'ok'); await recordVideoAsset(id, t, meta); }
+      else log(`批量失败：${meta.model} ${meta.resolution} · ${t.error || t.status}`, 'err');
+      loadTasks(); return;
+    }
+    delay = Math.min(Math.round(delay * 1.25), 8000);
+  }
+}
+
+$('batchRun').onclick = async () => {
+  const { plans, total } = updateBatchEstimate();
+  if (!plans.length) return log('批量生成至少选择一个有效组合', 'err');
+  const budget = Number($('batchBudget').value);
+  if (!Number.isFinite(budget) || budget <= 0) return log('请填写有效的消费上限', 'err');
+  if (total > budget) return log(`批量预计 ¥${total.toFixed(2)}，超过消费上限 ¥${budget.toFixed(2)}，已阻止提交`, 'err');
+  const base = buildVideoBody();
+  if (!base.prompt && !base.firstFrame && !base.refImages.length && !base.refVideos.length && !base.refAudios.length) return log('批量生成缺少提示词或素材', 'err');
+  if (!confirm(`将提交 ${plans.length} 个视频任务，预计 ¥${total.toFixed(2)}，上限 ¥${budget.toFixed(2)}。继续？`)) return;
+  $('batchRun').disabled = true;
+  for (const plan of plans) {
+    const body = { ...base, model: plan.model, resolution: plan.resolution };
+    delete body._assetIds;
+    try {
+      const res = await apiJson('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const meta = { ...body, assetIds: base._assetIds, cost: estimateVideoPlan(plan) };
+      pendingTaskMeta.set(res.id, meta); log(`批量已提交：${plan.model} ${plan.resolution} · ${res.id}`, 'ok');
+      trackBatchTask(res.id, meta);
+    } catch (err) { log(`批量提交失败：${plan.model} ${plan.resolution} · ${err.message}`, 'err'); }
+  }
+  $('batchRun').disabled = false; loadTasks();
+};
 
 /* ---------- 样片模式 ----------
  * 官方规则（docs/seedance-2-5.md §10）：
@@ -1011,6 +1409,7 @@ function setKeyState(hasKey, hint) {
 async function loadState() {
   const r = await fetch('/api/state');
   const s = await r.json();
+  appState = s;
   models = s.models;
   setKeyState(s.hasKey, s.keyHint);
   // 页面自证：端口 + 进程号。端口被占自动换号时，这里能立刻看出来
@@ -1021,7 +1420,7 @@ async function loadState() {
     $('instInfo').title = `生图模型 ${(s.imageModels || []).length} 个 / 视频模型 ${(s.models || []).length} 个`;
   }
   const sel = $('model');
-  sel.innerHTML = models.map((m) => `<option value="${m.key}">${m.label} · ${m.id}</option>`).join('');
+  sel.innerHTML = models.map((m) => `<option value="${m.key}">[${(s.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商'}] ${m.label} · ${m.id}</option>`).join('');
   sel.value = s.defaultModel;
   cur.model = s.defaultModel;
   // 优化提示词用的对话模型：默认取服务端生效值（config 的 promptModel），改一次就记住
@@ -1036,7 +1435,9 @@ async function loadState() {
   renderChips();
   renderFilter();
   applyImageState(s);
-  log(`就绪 · ${models.length} 个模型 · base ${s.baseUrl}`, 'ok');
+  renderBatchOptions();
+  await loadProjects();
+  log(`就绪 · ${(s.providers || []).length} 个厂商接口 · ${models.length} 个视频模型 · base ${s.baseUrl}`, 'ok');
   log('参数确认无误后点「生成视频」，会先扣费再生成', 'hl');
 }
 
@@ -1080,6 +1481,7 @@ $('peApply').onclick = () => {
 
 async function runPe() {
   const text = $('prompt').value.trim();
+  const lockedTerms = $('peLocks').value.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
   if (!text) return log('先在输入框写一句描述，再点优化', 'err');
   if (peBusy) return;
   peBusy = true;
@@ -1093,6 +1495,7 @@ async function runPe() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         prompt: text,
+        lockedTerms,
         model: cur.model,
         llm: $('peModel').value || undefined,
         resolution: cur.resolution,
@@ -1109,9 +1512,11 @@ async function runPe() {
     const j = await r.json();
     if (!j.ok) throw new Error(j.error || `优化失败 HTTP ${r.status}`);
     peResult = j;
+    $('peOriginal').textContent = text;
     $('peText').textContent = j.prompt;
     $('peMeta').textContent = j.usage && j.usage.total_tokens ? `${j.model} · ${j.usage.total_tokens} tokens` : j.model;
-    $('peNotes').textContent = [j.analysis && `原提示词问题：${j.analysis}`, j.notes && `本次改动：${j.notes}`]
+    const missingLocks = lockedTerms.filter((x) => !j.prompt.includes(x));
+    $('peNotes').textContent = [j.analysis && `原提示词问题：${j.analysis}`, j.notes && `本次改动：${j.notes}`, missingLocks.length && `⚠ 未保留锁定内容：${missingLocks.join('、')}`]
       .filter(Boolean)
       .join(' ｜ ');
     $('peBox').style.display = 'block';
@@ -1673,12 +2078,12 @@ refThumbs.addEventListener('dragover', (e) => e.preventDefault());
 refThumbs.addEventListener('drop', (e) => { e.preventDefault(); if (e.dataTransfer.files.length) addRefImages(e.dataTransfer.files); });
 
 $('run').onclick = async () => {
-  const prompt = $('prompt').value.trim();
-  if (!prompt && !frames.first && !refImages.length && !refVideos.length && !refAudios.length) {
+  const body = buildVideoBody();
+  if (!body.prompt && !body.firstFrame && !body.refImages.length && !body.refVideos.length && !body.refAudios.length) {
     log('至少要填提示词，或给一张首帧/参考图，或一段参考视频/音频', 'err');
     return;
   }
-  if (cur.taskType === 'edit' && !refVideos.length) {
+  if (cur.taskType === 'edit' && !body.refVideos.length) {
     log('任务类型选了「视频编辑」，必须先加一个参考视频', 'err');
     return;
   }
@@ -1689,43 +2094,21 @@ $('run').onclick = async () => {
   $('taskId').textContent = '—';
   document.getElementById('emptyPanel').style.display = 'none';
 
-  const body = {
-    prompt: prompt || '',
-    model: cur.model,
-    // 样片固定 480p：显式传 480p，避免把一个用不上的 1080p 塞进请求让人误以为按 1080p 出片
-    resolution: draftOn() && draftSupported() ? '480p' : cur.resolution,
-    ratio: frames.first ? 'adaptive' : cur.ratio,
-    duration: Number(cur.duration),
-    generateAudio: $('genAudio').checked,
-    watermark: $('watermark').checked,
-    draft: $('draft').checked,
-    taskType: cur.taskType,
-    firstFrame: frames.first,
-    lastFrame: frames.last,
-    refImages: refImages.slice(),
-    refVideos: refVideos.map((x) => x.value),
-    refAudios: refAudios.map((x) => x.value),
-    cameraFixed: $('advCamera').checked,
-    returnLastFrame: $('advLastFrame').checked,
-    outputFormat: $('advFormat').value || undefined,
-    callbackUrl: $('advCallback').value.trim() || undefined,
-    safetyIdentifier: $('advSafety').value.trim() || undefined,
-    seed: $('advSeed').value.trim() || undefined,
-    priority: $('advPriority').value.trim() || undefined,
-    executionExpiresAfter: $('advExpires').value.trim() ? Number($('advExpires').value.trim()) * 3600 : undefined,
-  };
   log(`提交 ${modelOf(cur.model).id} · ${body.resolution} · ${body.duration === -1 ? '自动时长' : body.duration + 's'} · ${body.ratio}` +
-    ` · 素材 首帧${frames.first ? 1 : 0}/参考图${refImages.length}/视频${refVideos.length}/音频${refAudios.length}`);
+    ` · 素材 首帧${body.firstFrame ? 1 : 0}/参考图${body.refImages.length}/视频${body.refVideos.length}/音频${body.refAudios.length}`);
 
   let res;
   try {
-    res = await (await fetch('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+    const requestBody = { ...body }; delete requestBody._assetIds;
+    res = await (await fetch('/api/video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(requestBody) })).json();
   } catch (e) {
     log('网络错误：' + e.message, 'err'); setStage('失败', 'err'); $('run').disabled = false; return;
   }
   if (!res.ok) { log(res.error || '提交失败', 'err'); setStage('失败', 'err'); $('run').disabled = false; return; }
 
   $('taskId').textContent = res.id;
+  const rate = modelOf(body.model)?.pricePerSecond?.[body.resolution];
+  pendingTaskMeta.set(res.id, { ...body, assetIds: body._assetIds, cost: rate && body.duration !== -1 ? rate * body.duration : null });
   log('任务已创建：' + res.id, 'ok');
   if (res.estimate) log('预估 ' + res.estimate, 'hl');
   poll(res.id);
@@ -1780,7 +2163,10 @@ async function poll(id) {
           $('download').href = '/api/file/' + encodeURIComponent(t.file);
           $('download').download = t.file;
           log('已落盘：' + t.path, 'ok');
+          const meta = pendingTaskMeta.get(id) || { provider: t.provider || ACTIVE_PROVIDER, model: t.model, prompt: '', resolution: t.resolution, ratio: t.ratio, duration: t.duration };
+          try { await recordVideoAsset(id, t, meta); } catch (err) { log('写入项目资产失败：' + err.message, 'err'); }
         }
+        pendingTaskMeta.delete(id);
         lastTaskId = id;
         $('draftAction').style.display = t.draft ? 'block' : 'none';
         if (t.draft) updateDraftActionHint(t.duration);
@@ -1794,6 +2180,7 @@ async function poll(id) {
         loadTasks();
       } else {
         log('失败：' + (t.error || t.status), 'err');
+        pendingTaskMeta.delete(id);
       }
       return;
     }
@@ -2041,7 +2428,7 @@ function renderImgModelOptions() {
   const opts = imgModels
     .map(
       (m) =>
-        `<option value="${m.key}"${dead.has(m.key) ? ' data-dead="1"' : ''}>${escapeHtml(m.label)} · ${m.pricePerImage} 元/张${
+        `<option value="${m.key}"${dead.has(m.key) ? ' data-dead="1"' : ''}>[${escapeHtml((appState?.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商')}] ${escapeHtml(m.label)} · ${m.pricePerImage} 元/张${
           dead.has(m.key) ? ' · 未开通' : ''
         }</option>`,
     )
@@ -2482,9 +2869,14 @@ $('imgCompare').onclick = () => {
 };
 async function runImgCompare(keys) {
   if (imgBusy) return;
-  const prompt = $('imgPrompt').value.trim();
-  if (!prompt && !imgRefs.length) return imgLog('至少要有提示词，或加一张参考图', 'err');
+  const mentions = resolveAssetMentions($('imgPrompt').value.trim());
+  const prompt = mentions.prompt;
+  const resolvedRefs = [...new Set([...imgRefs, ...mentions.images])];
+  if (!prompt && !resolvedRefs.length) return imgLog('至少要有提示词，或加一张参考图', 'err');
   const est = keys.reduce((s, k) => s + (imgModelOf(k).pricePerImage || 0), 0);
+  const budget = Number($('imgBudget').value);
+  if (!Number.isFinite(budget) || budget <= 0) return imgLog('请填写有效的消费上限', 'err');
+  if (est > budget) return imgLog(`对比预计 ¥${est.toFixed(2)}，超过消费上限 ¥${budget.toFixed(2)}，已阻止提交`, 'err');
 
   imgBusy = true;
   $('imgRun').disabled = true;
@@ -2504,11 +2896,12 @@ async function runImgCompare(keys) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        provider: ACTIVE_PROVIDER,
         prompt,
         models: keys,
         size: imgCur.size,
         ratio: imgCur.ratio,
-        refImages: imgRefs.slice(),
+        refImages: resolvedRefs,
         watermark: $('imgWatermark').checked,
       }),
     });
@@ -2537,6 +2930,11 @@ async function runImgCompare(keys) {
   renderImgCompare();
 
   renderImgCompareResults(res);
+  for (const g of res.groups || []) for (const f of g.files || []) {
+    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: g.modelKey || g.model, prompt,
+      params: { size: f.size || imgCur.size, ratio: imgCur.ratio }, cost: imgModelOf(g.modelKey)?.pricePerImage ?? null,
+      upstreamIds: mentions.usedIds, source: { kind: 'generation', comparison: true } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
+  }
   pushImgHist({
     ts: Date.now(),
     prompt,
@@ -2727,12 +3125,20 @@ $('imgReset').onclick = () => {
 
 $('imgRun').onclick = async () => {
   if (imgBusy) return;
-  const prompt = $('imgPrompt').value.trim();
-  if (!prompt && !imgRefs.length) {
+  const mentions = resolveAssetMentions($('imgPrompt').value.trim());
+  const prompt = mentions.prompt;
+  const resolvedRefs = [...new Set([...imgRefs, ...mentions.images])];
+  if (!prompt && !resolvedRefs.length) {
     imgLog('至少要有提示词，或加一张参考图', 'err');
     return;
   }
   const m = imgModelOf(imgCur.model);
+  const estimatedCost = (m.pricePerImage || 0) * imgCur.count;
+  const budget = Number($('imgBudget').value);
+  if (imgCur.count > 1 && (!Number.isFinite(budget) || budget <= 0 || estimatedCost > budget)) {
+    imgLog(`连发预计 ¥${estimatedCost.toFixed(2)}，超过或无法确认消费上限 ¥${Number.isFinite(budget) ? budget.toFixed(2) : '—'}，已阻止提交`, 'err');
+    return;
+  }
   const modelArg = imgCur.model === IMG_CUSTOM ? imgCustomId.trim() : imgCur.model;
   if (!modelArg) {
     imgLog('选了「自定义 Model ID」但没填 ID，例：doubao-seedream-5-0-flash-260915', 'err');
@@ -2756,12 +3162,13 @@ $('imgRun').onclick = async () => {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        provider: ACTIVE_PROVIDER,
         prompt,
         model: modelArg,
         size: imgCur.size,
         ratio: imgCur.ratio,
         count: imgCur.count,
-        refImages: imgRefs.slice(),
+        refImages: resolvedRefs,
         watermark: $('imgWatermark').checked,
       }),
     });
@@ -2814,6 +3221,11 @@ $('imgRun').onclick = async () => {
   if (res.cost !== null && res.cost !== undefined) imgLog(`费用 ≈ ${res.cost} 元（按实际 ${res.got} 张计）`, 'hl');
   (res.errors || []).forEach((e) => imgLog(e, 'err'));
   renderImgResults(res);
+  for (const f of res.files || []) {
+    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: modelArg, prompt,
+      params: { size: f.size || res.size, ratio: imgCur.ratio }, cost: m.pricePerImage ?? null,
+      upstreamIds: mentions.usedIds, source: { kind: 'generation' } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
+  }
   pushImgHist({
     ts: Date.now(),
     prompt,

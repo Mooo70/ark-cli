@@ -8,6 +8,8 @@ import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAcce
 import { canonicalQuery, signedRequest, toXDate } from './sign.js';
 import { PRESET_ORDER, resolvePreset } from './presets.js';
 import { buildOptimizeRequest, buildVideoContext, optimizePrompt, parseOptimizeOutput, resolveLlmTarget } from './prompt.js';
+import { DEFAULT_PROVIDER, providerList, resolveProvider } from './providers.js';
+import { createProject, listAssets, listProjects, upsertAsset } from './workspace.js';
 
 const HELP = `ark — 火山方舟生视频 CLI（Seedance 系列）
 
@@ -889,6 +891,24 @@ async function selftest() {
   });
   check('未知 model id 透传', () => {
     assert(resolveModel('doubao-xxx-1').id === 'doubao-xxx-1', '未透传');
+  });
+  check('厂商适配边界：默认火山方舟，未知厂商被拒绝', () => {
+    assert(DEFAULT_PROVIDER === 'volcengine', '默认厂商错误');
+    assert(providerList().some((p) => p.key === 'volcengine' && p.kinds.includes('video') && p.kinds.includes('image')), '厂商能力缺失');
+    let threw = false;
+    try { resolveProvider('unknown-vendor', 'video'); } catch (err) { threw = err.code === 'PROVIDER_NOT_ENABLED'; }
+    assert(threw, '未知厂商没有被明确拒绝');
+  });
+  check('项目资产：独立持久化、搜索、收藏与费用汇总', () => {
+    const root = path.join(CONFIG_DIR, '_selftest_workspace');
+    fs.mkdirSync(root, { recursive: true });
+    for (const file of fs.readdirSync(root)) if (file.endsWith('.json')) fs.unlinkSync(path.join(root, file));
+    const project = createProject(root, '自检项目');
+    const asset = upsertAsset(root, project.id, { type: 'character', name: '女主', text: '红色短发', tags: ['角色'], favorite: true, cost: 1.25 });
+    assert(listAssets(root, project.id, { q: '短发' })[0].id === asset.id, '资产搜索失败');
+    assert(listAssets(root, project.id, { favorite: true }).length === 1, '收藏筛选失败');
+    const summary = listProjects(root).find((p) => p.id === project.id);
+    assert(summary.assetCount === 1 && summary.spend === 1.25, '项目汇总错误');
   });
   check('费用折算 480p 8s = 5.38 元', () => {
     const cost = estimateCost(resolveModel('seedance-2.5'), '480p', 8);
