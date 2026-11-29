@@ -959,6 +959,17 @@ async function selftest() {
     assert(ref.image_url.url.startsWith('data:image/png;base64,'), 'data url 错');
     fs.unlinkSync(tmp);
   });
+  check('asset:// 方舟资产 URI 原样透传（图/视频/音频）', () => {
+    const items = buildContent({
+      prompt: '图片1的角色',
+      refImages: ['asset://asset-20261127142427-ffd5b'],
+      refVideos: ['asset://asset-20261127142427-vid01'],
+      refAudios: ['asset://asset-20261127142427-aud01'],
+    });
+    assert(items[1].image_url.url === 'asset://asset-20261127142427-ffd5b', 'image asset URI 错');
+    assert(items[2].video_url.url === 'asset://asset-20261127142427-vid01', 'video asset URI 错');
+    assert(items[3].audio_url.url === 'asset://asset-20261127142427-aud01', 'audio asset URI 错');
+  });
   check('文件名安全化', () => {
     assert(slugify('a/b:c*?"<>|d') === 'abcd', `得到 ${slugify('a/b:c*?"<>|d')}`);
   });
@@ -1050,6 +1061,33 @@ async function selftest() {
       threw = true;
     }
     assert(threw, 'flash 张数 >1 应被拒');
+  });
+  check('5.5 是独立模型（ID / 档位 / 参考图上限 / 组图 / 价格都不同）', () => {
+    const m = resolveImageModel('5.5');
+    assert(m.id === 'doubao-seedream-5-5-261028', `5.5 ID 不对：${m.id}`);
+    assert(m.key === 'seedream-5.5', '5.5 key 不对');
+    assert(m.sizes.join() === '1K,1.5K,2K', `5.5 档位不对：${m.sizes}`);
+    assert(m.group === false && m.maxImages === 1, '5.5 不支持组图');
+    assert(m.maxRefs === 10, '5.5 参考图上限应为 10');
+    assert(m.pricePerImage === 0.13, '5.5 单价应为 0.13');
+    assert(resolveImageModel('doubao-seedream-5-5-261028').key === 'seedream-5.5', '完整 ID 应能反查');
+    assert(resolveImageModel('Seedream-5.5').key === 'seedream-5.5', '别名 seedream-5.5 失效');
+    const payload = buildImagePayload(normalizeImageOptions({ model: '5.5', prompt: 'x', size: '2K', ratio: '1:1' }));
+    assert(payload.model === 'doubao-seedream-5-5-261028', '请求体 model 不对');
+    assert(!('sequential_image_generation' in payload), '5.5 不该带组图参数');
+    assert(payload.size === '2048x2048', `5.5 2K 1:1 尺寸不对：${payload.size}`);
+    let threw = 0;
+    try {
+      normalizeImageOptions({ model: '5.5', prompt: 'x', count: 2 });
+    } catch {
+      threw++;
+    }
+    try {
+      normalizeImageOptions({ model: '5.5', prompt: 'x', size: '4K' });
+    } catch {
+      threw++;
+    }
+    assert(threw === 2, '5.5 张数 >1 与 4K 档位应被拒');
   });
   check('生图像素折算：2K 9:16 → 1152x2048', () => {
     assert(computeSize('2K', '9:16') === '1152x2048', `得到 ${computeSize('2K', '9:16')}`);

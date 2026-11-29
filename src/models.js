@@ -81,8 +81,13 @@ export function estimateCost(model, resolution, seconds) {
 
 /* ---------------- 图片生成模型（Seedream 系列） ----------------
  * 接口与视频完全不同：POST /images/generations，同步返回，没有任务轮询。
- * 价格单位：元/张（输入图不计费）。数据源：官方「模型价格」页 + 模型详情页，采集于 2026-11。
+ * 价格单位：元/张。数据源：官方「模型价格」页 + 模型详情页，采集于 2026-11。
+ * 除 5.5 外输入图不计费；5.5 的输入参考图每张 0.05 元，输出图按像素分三档。
  * sizes 是官方「分辨率」档位；formats 是该模型可输出的图片格式。
+ *
+ * 5.5    doubao-seedream-5-5-261028       1K/1.5K/2K  png/jpeg  不支持组图  最多 10 张参考图  0.13 元/张起
+ *        输出档位：≤261 万像素 0.13 / ≤463 万 0.23 / ≤830 万 0.52。加收输入图 0.05 元/张
+ *   注意 2K 1:1 = 2048x2048（419 万像素）落在第二档，是 0.23 不是 0.13
  *
  * 5.0 有三条独立产品线，ID 与能力都不同，别混：
  *   flash  doubao-seedream-5-0-flash-260915  1K/1.5K/2K  png/jpeg  不支持组图  0.12 元/张（最快最便宜）
@@ -92,6 +97,22 @@ export function estimateCost(model, resolution, seconds) {
  * 注意：4.0 的旧 ID doubao-seedream-4-0-250828 已下线（实测 404），主线换成 20260415。
  */
 export const IMAGE_MODELS = {
+  'seedream-5.5': {
+    id: 'doubao-seedream-5-5-261028',
+    label: 'Doubao-Seedream-5.5',
+    sizes: ['1K', '1.5K', '2K'],
+    formats: ['png', 'jpeg'],
+    // 官方能力表：5.5 不支持生成组图（图层拆分是另一回事）
+    group: false,
+    maxImages: 1,
+    // 官方：最多输入 10 张参考图（5.0 pro / flash 官方也是 10，本表历来写 14，未动）
+    maxRefs: 10,
+    // 官方按输出图像素分三档：≤261 万 0.13 / ≤463 万 0.23 / ≤830 万 0.52；另收输入图 0.05 元/张。
+    // 这里取最低档，实际以出图尺寸和参考图张数为准
+    pricePerImage: 0.13,
+    // 2026-11-29 真机验证：1K 文生图 14.4s 出 png，订阅生效
+    verified: true,
+  },
   'seedream-4.0': {
     id: 'doubao-seedream-4-0-20260415',
     label: 'Doubao-Seedream-4.0',
@@ -165,6 +186,7 @@ export function resolveImageModel(input) {
   if (squeezed === '50flash' || squeezed === 'flash') return { key: 'seedream-5.0-flash', ...IMAGE_MODELS['seedream-5.0-flash'] };
   if (squeezed === '50lite' || squeezed === 'lite') return { key: 'seedream-5.0-lite', ...IMAGE_MODELS['seedream-5.0-lite'] };
   if (squeezed === '50pro' || squeezed === 'pro') return { key: 'seedream-5.0-pro', ...IMAGE_MODELS['seedream-5.0-pro'] };
+  if (squeezed === '55') return { key: 'seedream-5.5', ...IMAGE_MODELS['seedream-5.5'] };
   // 未知 ID 透传，交给服务端校验
   return {
     key: 'custom',
