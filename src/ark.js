@@ -22,10 +22,11 @@ const MIME = {
   '.mp3': 'audio/mpeg',
 };
 
-/** 本地文件 → BASE64 引用；http(s) 与 data: 原样返回。单文件超过上限直接报错（官方请求体总上限 64MB）。 */
+/** 本地文件 → BASE64 引用；http(s)、asset:// 与 data: 原样返回。单文件超过上限直接报错（官方请求体总上限 64MB）。 */
 export function toRef(input, kind = 'image') {
   const s = String(input).trim();
   if (/^https?:\/\//i.test(s)) return s;
+  if (/^asset:\/\//i.test(s)) return s;
   if (/^data:/i.test(s)) return s;
   const abs = path.resolve(s);
   if (!fs.existsSync(abs)) {

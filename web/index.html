@@ -168,6 +168,9 @@
   .thumbs { display: grid; grid-template-columns: repeat(6, 1fr); gap: 7px; }
   .thumb { position: relative; aspect-ratio: 1; border-radius: 7px; overflow: hidden; border: 1px solid var(--line-2); background: #000; }
   .thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .thumb .asset-tile { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 6px 4px 16px; background: linear-gradient(145deg, #131c2e, #0e1320); color: #cfd8ff; text-align: center; }
+  .thumb .asset-tile b { font-size: 10px; color: #8ab4ff; font-weight: 600; }
+  .thumb .asset-tile span { font-size: 9px; color: #9aa7c7; word-break: break-all; line-height: 1.25; }
   .thumb button { position: absolute; top: 2px; right: 2px; width: 17px; height: 17px; border: 0; border-radius: 5px; background: #000b; color: #fff; font-size: 11px; line-height: 1; cursor: pointer; padding: 0; }
   .thumb .tag { position: absolute; left: 0; right: 0; bottom: 0; font-size: 9px; color: #dfe6ff; background: #0009; text-align: center; padding: 1px 0; }
   .reflist { display: flex; flex-direction: column; gap: 6px; }
@@ -584,10 +587,14 @@
             <div class="refblock">
               <div class="refhead">
                 <b>参考图</b><span id="refImgCount">0 / 30</span>
-                <button class="ghost" id="addRefImg" type="button">+ 添加</button>
+                <button class="ghost" id="addRefImg" type="button">+ 添加本地图</button>
                 <input type="file" accept="image/*" multiple id="fileRefImg" style="display:none" />
               </div>
               <div class="thumbs" id="refThumbs"><span class="k" style="font-size:11.5px">还没有参考图</span></div>
+              <div class="refadd" style="margin-top:8px">
+                <input type="text" id="refImgUrl" placeholder="粘贴方舟资产 ID（asset-… / asset://asset-…）或公网图片 URL" />
+                <button class="ghost" id="addRefImgUrl" type="button">加资产/URL</button>
+              </div>
             </div>
 
             <div class="refblock" id="blockRefVideo">
@@ -597,8 +604,8 @@
               </div>
               <div class="reflist" id="refVideoList"></div>
               <div class="refadd">
-                <input type="text" id="refVideoUrl" placeholder="或粘贴公网 URL：https://… mp4/mov" />
-                <button class="ghost" id="addRefVideo" type="button">加 URL</button>
+                <input type="text" id="refVideoUrl" placeholder="粘贴公网 URL（https://…）或方舟资产（asset://…）" />
+                <button class="ghost" id="addRefVideo" type="button">加 URL/资产</button>
               </div>
               <input type="file" accept="video/mp4,video/quicktime" id="fileRefVideo" style="display:none" />
               <div class="dropnote">也可以把视频文件直接拖到这一块里</div>
@@ -611,16 +618,16 @@
               </div>
               <div class="reflist" id="refAudioList"></div>
               <div class="refadd">
-                <input type="text" id="refAudioUrl" placeholder="或粘贴公网 URL：https://… wav/mp3" />
-                <button class="ghost" id="addRefAudio" type="button">加 URL</button>
+                <input type="text" id="refAudioUrl" placeholder="粘贴公网 URL（https://…）或方舟资产（asset://…）" />
+                <button class="ghost" id="addRefAudio" type="button">加 URL/资产</button>
               </div>
               <input type="file" accept="audio/wav,audio/mpeg,audio/mp3" id="fileRefAudio" style="display:none" />
               <div class="dropnote">也可以把音频文件直接拖到这一块里</div>
             </div>
 
             <div class="note">
-              参考视频/音频建议用 <b>URL</b>：请求体总大小上限 64MB，本地大文件转 base64 会直接超限。<br />
-              Seedance 2.5 <b>不支持含真人人脸</b>的参考图/视频；参考视频单个 2–30s、&lt;200MB。
+              参考视频/音频建议用 <b>公网 URL</b>（本地大文件转 base64 会被服务端拒或超 64MB）；<br />
+              已入库方舟的虚拟/真人人像请直接粘贴 <b>asset-… / asset://asset-…</b>（提示词中仍按序号写 @图片1、@图片2）。
             </div>
           </div>
 
@@ -967,8 +974,8 @@ function renderAssetGrid() {
   const list = projectAssets.filter((a) => (type === 'all' || a.type === type) && (!favOnly || a.favorite) && (!q || [a.name, a.text, a.prompt, ...(a.tags || [])].join(' ').toLowerCase().includes(q)));
   if (!list.length) { $('assetGrid').innerHTML = '<div class="empty">没有匹配资产。生成结果会自动进入这里，也可以在上方添加角色、场景、道具或媒体 URL。</div>'; return; }
   $('assetGrid').innerHTML = list.map((a) => {
-    const preview = a.url && a.type === 'image' ? `<img class="asset-preview" src="${escapeHtml(a.url)}" alt="" />`
-      : a.url && a.type === 'video' ? `<video class="asset-preview" src="${escapeHtml(a.url)}" muted preload="metadata"></video>` : '';
+    const preview = a.url && a.type === 'image' && !/^asset:\/\//i.test(a.url) ? `<img class="asset-preview" src="${escapeHtml(a.url)}" alt="" />`
+      : a.url && a.type === 'video' && !/^asset:\/\//i.test(a.url) ? `<video class="asset-preview" src="${escapeHtml(a.url)}" muted preload="metadata"></video>` : '';
     const text = a.text || a.prompt || a.url || '';
     return `<div class="asset-card ${a.favorite ? 'fav' : ''}" data-aid="${escapeHtml(a.id)}">
       ${preview}<div class="asset-top"><span class="asset-type">${escapeHtml(a.type)}</span><b>${escapeHtml(a.name)}</b></div>
@@ -1835,6 +1842,15 @@ function renderCapabilities(m) {
 }
 
 
+function normalizeRefUrl(raw) {
+  const v = String(raw || '').trim();
+  if (!v) return null;
+  if (/^https?:\/\//i.test(v)) return v;
+  if (/^asset:\/\//i.test(v)) return v;
+  if (/^asset-[a-zA-Z0-9_-]+$/i.test(v)) return `asset://${v}`;
+  return null;
+}
+
 function renderRefImages() {
   const box = $('refThumbs');
   $('refImgCount').textContent = `${refImages.length} / 30`;
@@ -1846,18 +1862,39 @@ function renderRefImages() {
   refImages.forEach((src, i) => {
     const d = document.createElement('div');
     d.className = 'thumb';
-    const img = document.createElement('img');
-    img.src = src;
+    if (/^asset:\/\//i.test(String(src))) {
+      const tile = document.createElement('div');
+      tile.className = 'asset-tile';
+      const id = String(src).replace(/^asset:\/\//i, '');
+      tile.title = String(src);
+      tile.innerHTML = `<b>方舟资产</b><span>${escapeHtml(id.length > 14 ? '…' + id.slice(-11) : id)}</span>`;
+      d.appendChild(tile);
+    } else {
+      const img = document.createElement('img');
+      img.src = src;
+      d.appendChild(img);
+    }
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = 'r' + (i + 1);
+    tag.textContent = '图片' + (i + 1);
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = '×';
     btn.onclick = () => { refImages.splice(i, 1); renderRefImages(); };
-    d.append(img, tag, btn);
+    d.append(tag, btn);
     box.appendChild(d);
   });
+}
+
+function addRefImageUrl() {
+  const input = $('refImgUrl');
+  const norm = normalizeRefUrl(input.value);
+  if (!norm) { log('参考图地址需为 asset-… / asset://asset-… 或 http(s)://', 'err'); return; }
+  if (refImages.length >= 30) { log('参考图最多 30 张', 'err'); return; }
+  refImages.push(norm);
+  input.value = '';
+  renderRefImages();
+  log(`参考图 +1（图片${refImages.length}）：${norm}`, 'ok');
 }
 
 function addRefImages(files) {
@@ -1882,7 +1919,8 @@ function renderRefList(kind) {
   $(kind === 'video' ? 'refVideoCount' : 'refAudioCount').textContent = `${arr.length} / 10`;
   box.innerHTML = '';
   arr.forEach((it, i) => {
-    const isUrl = String(it.value).startsWith('http');
+    const isAsset = /^asset:\/\//i.test(String(it.value));
+    const isUrl = isAsset || String(it.value).startsWith('http');
     const row = document.createElement('div');
     row.className = 'refitem';
 
@@ -1890,12 +1928,12 @@ function renderRefList(kind) {
     u.className = 'u clickable' + (isUrl ? ' url' : '');
     u.textContent = it.label;
     u.title = isUrl ? it.label : `${it.label} · 点一下预览`;
-    u.onclick = () => { it._open = !it._open; renderRefList(kind); };
+    u.onclick = () => { if (!isAsset) { it._open = !it._open; renderRefList(kind); } };
 
     const t = document.createElement('span');
     t.className = 'sz';
     const mb = it.size ? ` · ${humanSize(it.size)}` : '';
-    t.textContent = (isUrl ? 'URL' : '本地') + mb;
+    t.textContent = (isAsset ? '方舟资产' : isUrl ? 'URL' : '本地') + mb;
 
     /* 视频预检徽标：时长 / 分辨率 / 帧率，不合规标红 */
     let badge = null;
@@ -2019,16 +2057,15 @@ function reprobeAllVideos() {
 function addRefUrl(kind) {
   const input = kind === 'video' ? $('refVideoUrl') : $('refAudioUrl');
   const arr = kind === 'video' ? refVideos : refAudios;
-  const v = input.value.trim();
-  if (!v) return;
-  if (!/^https?:\/\//i.test(v)) { log('要填 http(s) 开头的公网地址', 'err'); return; }
+  const norm = normalizeRefUrl(input.value);
+  if (!norm) { log('要填 http(s):// 公网地址或 asset:// 资产 ID', 'err'); return; }
   if (arr.length >= 10) { log(`${kind === 'video' ? '参考视频' : '参考音频'}最多 10 个`, 'err'); return; }
-  const item = { value: v, label: v };
+  const item = { value: norm, label: norm };
   arr.push(item);
   input.value = '';
   renderRefList(kind);
-  log(`参考${kind === 'video' ? '视频' : '音频'} URL +1`);
-  if (kind === 'video') probeRefItem(item, 'video');
+  log(`参考${kind === 'video' ? '视频' : '音频'} +1：${norm}`, 'ok');
+  if (kind === 'video' && !/^asset:\/\//i.test(norm)) probeRefItem(item, 'video');
 }
 
 const LOCAL_LIMIT_MB = 10;
@@ -2064,6 +2101,8 @@ function addRefFile(kind, file) {
 
 $('addRefImg').onclick = () => $('fileRefImg').click();
 $('fileRefImg').onchange = (e) => { addRefImages(e.target.files); e.target.value = ''; };
+$('addRefImgUrl').onclick = addRefImageUrl;
+$('refImgUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addRefImageUrl(); } };
 $('addRefVideo').onclick = () => addRefUrl('video');
 $('refVideoUrl').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); addRefUrl('video'); } };
 $('pickRefVideo').onclick = () => $('fileRefVideo').click();

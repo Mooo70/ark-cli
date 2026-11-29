@@ -32,8 +32,8 @@
         "status": "ok",
         "taskId": "cgt-20261110171101-w8wba",
         "taskStatus": "succeeded",
-        "file": "/api/file/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243.mp4",
-        "lastFrame": "/api/file/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243-lastframe.png",
+        "file": "/api/file/%E5%B0%8F%E7%8C%AB%E4%B8%8E%E6%B5%8B%E8%AF%95/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243.mp4",
+        "lastFrame": "/api/file/%E5%B0%8F%E7%8C%AB%E4%B8%8E%E6%B5%8B%E8%AF%95/%E4%B8%80%E5%8F%AA%E5%B0%8F%E7%8C%AB%E5%9C%A8%E5%93%88%E6%B0%94%EF%BC%88%E9%BE%87%E7%89%99%EF%BC%89-20261110-171243-lastframe.png",
         "error": null,
         "estimate": "480p 4s ≈ 0.88 元",
         "startAt": 1794301864203

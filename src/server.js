@@ -476,10 +476,14 @@ async function handleImageCompare(body) {
 /** 预检参考视频：调本机 ffprobe 读参数，按官方限制判断能不能提交。 */
 async function handleProbe(body) {
   const src = body?.src || body?.url || body?.dataUrl;
-  if (!src) return { code: 400, body: { ok: false, error: '缺少 src（http URL 或 dataURL）' } };
+  if (!src) return { code: 400, body: { ok: false, error: '缺少 src（http URL、asset:// 或 dataURL）' } };
+  const s = String(src).trim();
+  if (/^asset:\/\//i.test(s)) {
+    return { code: 200, body: { ok: false, skipped: true, reason: '方舟已入库资产（asset://），无需本地 ffprobe 预检' } };
+  }
   /* 只放行公网 URL 与 dataURL，不通过 HTTP 接口暴露任意本地路径 */
-  if (!/^(https?:\/\/|data:)/i.test(String(src).trim())) {
-    return { code: 400, body: { ok: false, error: 'src 只接受 http(s) URL 或 dataURL' } };
+  if (!/^(https?:\/\/|data:)/i.test(s)) {
+    return { code: 400, body: { ok: false, error: 'src 只接受 http(s) URL、asset:// 或 dataURL' } };
   }
   try {
     const r = await probeVideo(src, { taskType: body.taskType || 'auto' });

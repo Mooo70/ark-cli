@@ -19,7 +19,7 @@ if (isFrom) {
 } else {
   args.push(
     prompt,
-    "--video", "output/提线玩偶_1080p_v2.mp4",
+    "--video", "output/提线玩偶/成品与后期/提线玩偶_1080p_v2.mp4",
     "--task-type", "edit",
     "--ratio", "adaptive",
     "-d", "-1",
