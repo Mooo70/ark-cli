@@ -5,19 +5,33 @@
 //   tokens/s = 宽 × 高 × 帧率 / 1024
 //   元/秒   = tokens/s × token单价 / 1e6
 // 尺寸与帧率：480p 854×480、720p 1280×720、1080p 1920×1080、4k 3840×2160，均 24fps。
-// 已用 2.5 官方价格示例三点校验：480p 0.6725→0.67、720p 1.512→1.51、1080p 3.7422→3.74（全部吻合）。
+// 已用 2.5 官方价格示例四点校验：480p 0.6725→0.67、720p 1.512→1.51、1080p 3.7422→3.74、4k 6.0264→6.03（全部吻合）。
+// 2.5-flash 两点校验：480p 0.4419→0.44（5s 2.21）、720p 0.9936→0.99（5s 4.97）（全部吻合）。
 // 表中数值按「输入不含视频」计，属保守上界；带参考视频时 token 单价更低。
 
 export const MODELS = {
   'seedance-2.5': {
     id: 'doubao-seedance-2-5-260628',
     label: 'Doubao-Seedance-2.5',
-    resolutions: ['480p', '720p', '1080p'],
+    resolutions: ['480p', '720p', '1080p', '4k'],
     ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
     duration: { min: 4, max: 30, auto: -1 },
     audio: true,
     draft: true,
-    pricePerSecond: { '480p': 0.672, '720p': 1.512, '1080p': 3.742 },
+    limits: { images: 30, videos: 10, audios: 10 },
+    pricePerSecond: { '480p': 0.672, '720p': 1.512, '1080p': 3.742, '4k': 6.026 },
+  },
+  'seedance-2.5-flash': {
+    id: 'doubao-seedance-2-5-flash-261115',
+    label: 'Doubao-Seedance-2.5-flash',
+    // 官方能力表：2.5-flash 支持 480p / 720p，4-30s，支持 mp4/mov，不支持 draft 样片
+    resolutions: ['480p', '720p'],
+    ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
+    duration: { min: 4, max: 30, auto: -1 },
+    audio: true,
+    draft: false,
+    limits: { images: 10, videos: 5, audios: 5 },
+    pricePerSecond: { '480p': 0.442, '720p': 0.994 },
   },
   'seedance-2.0': {
     id: 'doubao-seedance-2-0-260128',
@@ -65,6 +79,7 @@ export function resolveModel(input) {
     if (m.id.toLowerCase() === raw) return { key, ...m };
   }
   if (squeezed === '25') return { key: 'seedance-2.5', ...MODELS['seedance-2.5'] };
+  if (squeezed === '25flash') return { key: 'seedance-2.5-flash', ...MODELS['seedance-2.5-flash'] };
   if (squeezed === '20') return { key: 'seedance-2.0', ...MODELS['seedance-2.0'] };
   // 未知 ID 直接透传，交给服务端校验（避免 CLI 成为新模型的瓶颈）
   return { key: 'custom', id: String(input).trim(), label: String(input).trim(), resolutions: null, ratios: null, duration: null, audio: null, draft: null, pricePerSecond: null };
@@ -138,6 +153,8 @@ export const IMAGE_MODELS = {
     maxImages: 15,
     maxRefs: 14,
     pricePerImage: 0.25,
+    deprecated: true,
+    deprecatedNote: '官方已于 2026-11-24 下线（EOS），建议改用 seedream-5.5 或 5.0-pro',
   },
   'seedream-5.0-flash': {
     id: 'doubao-seedream-5-0-flash-260915',
@@ -160,6 +177,8 @@ export const IMAGE_MODELS = {
     maxImages: 15,
     maxRefs: 14,
     pricePerImage: 0.22,
+    deprecated: true,
+    deprecatedNote: '官方已于 2026-11-24 下线（EOS），建议改用 seedream-5.5 或 5.0-pro',
   },
   'seedream-5.0-pro': {
     id: 'doubao-seedream-5-0-pro-260628',

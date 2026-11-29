@@ -1,7 +1,7 @@
 # Seedance 2.5 视频生成 — AI 可读摘要
 
 > 本文件是**给 AI 读的**官方文档摘要，不是给人看的教程。改代码前先读这里，不要凭记忆写参数名。
-> 核对日期：2026-11-05。官方原文：
+> 核对日期：2026-11-29。官方原文：
 > - 创建任务 https://www.volcengine.com/docs/82379/1520757
 > - 查询任务 https://www.volcengine.com/docs/82379/1521309
 > - 能力与限制 https://ark.volcengine.com/region:cn-beijing/docs/seedance-2-5
@@ -49,7 +49,7 @@
 |---|---|---|---|
 | `model` | string | 必填 | Model ID 或 Endpoint ID |
 | `content` | object[] | 必填 | 见上；纯文本、首帧、首尾帧、参考生视频、编辑、延长六种组合 |
-| `resolution` | string | `720p` | `480p` / `720p` / `1080p`（1080p 是 10bit + H.265，老播放器可能不兼容）；**不支持 4K** |
+| `resolution` | string | `720p` | `480p` / `720p` / `1080p`（10bit H.265）/ `4k`（10bit H.265，15 RPM / 并发 1）；2.5-flash 仅支持 `480p`/`720p` |
 | `ratio` | string | `adaptive` | `16:9` `4:3` `1:1` `3:4` `9:16` `21:9` `adaptive` |
 | `duration` | int | `-1` | `[4, 30]` 或 `-1`（模型自选）；编辑任务**只能** `-1` |
 | `generate_audio` | bool | 官方未标注，**建议显式传** | 原生生成对白/音效/音乐，支持 11 种语言 |
@@ -61,7 +61,7 @@
 | `execution_expires_after` | int | `172800` | 任务超时阈值，秒，取值 3600–259200 |
 | `priority` | int | `0` | 调度优先级 0–9，越大越早 |
 | `safety_identifier` | string | — | 终端用户标识，风控/审计用 |
-| `service_tier` | string | `default` | `default` 在线推理 / `flex` 离线推理（半价）；**2.5 与 2.0 系列暂不支持 flex** |
+| `service_tier` | string | — | 视频创建任务接口**未开放 `service_tier`**（`flex` 仅支持文本 Chat/Responses/Messages API）；查询响应仍会返回 `"default"` |
 | `omni_reference_task_type` | string | `auto` | `auto` / `reference` / `edit` / `extend` |
 | `output_format` | string | `mp4` | `mp4` / `mov`（H.264+yuv444p+PCM，编辑/延长推荐） |
 | `draft` | bool | `false` | 样片模式，**仅 2.5 支持，只出 480p** |
@@ -125,6 +125,7 @@ Seedance 2.5 / 2.0 **不支持含真人人脸的参考图/视频**（需走平�
 | 480p | ≈ 3.36 元 | 0.672 |
 | 720p | ≈ 7.56 元 | 1.512 |
 | 1080p | ≈ 18.71 元 | 3.742 |
+| 4k | ≈ 30.13 元 | 6.026 |
 
 推导核对：720p 15s = 22.68 元（控制台预估），22.68 / 15 × 5 = 7.56 ✓；480p 8s = 5.38 元，与「5 块 4 做一条 8 秒 480p」一致 ✓。
 
@@ -141,12 +142,13 @@ tokens/s = 宽 × 高 × 帧率 / 1024        （480p 854×480、720p 1280×720�
 
 | 模型 | token 单价 | 480p | 720p | 1080p | 4k |
 |---|---|---|---|---|---|
-| Seedance 2.5 | 70（1080p 77） | 0.672 | 1.512 | 3.742 | — |
+| Seedance 2.5 | 70（1080p 77、4k 31） | 0.672 | 1.512 | 3.742 | 6.026 |
+| Seedance 2.5 flash | 46 | 0.442 | 0.994 | 不支持 | 不支持 |
 | Seedance 2.0 | 46（1080p 51、4k 26） | 0.442 | 0.994 | 2.479 | 5.054 |
 | Seedance 2.0 fast | 37 | 0.355 | 0.799 | 不支持 | 不支持 |
 | Seedance 2.0 mini | 23 | 0.221 | 0.497 | 不支持 | 不支持 |
 
-推导自检：2.5 三档与官方示例完全吻合（0.6725→0.67、1.512→1.51、3.7422→3.74）。
+推导自检：2.5 四档（0.6725→0.67、1.512→1.51、3.7422→3.74、6.0264→6.03）与 2.5 flash 两档（0.4419→0.44、0.9936→0.99）均与官方示例完全吻合。
 上表按「输入不含视频」计，属保守上界；输入带视频时 token 单价更低（2.0 为 28、fast 22、mini 14），但 token 用量会加上输入视频时长。
 
 > 4k 每秒价是按 24fps 推的估算值，官方未给 4k 价格示例；需要精确数字用官方价格计算器。
@@ -163,11 +165,12 @@ tokens/s = 宽 × 高 × 帧率 / 1024        （480p 854×480、720p 1280×720�
 
 | 模型 | Model ID | 时长上限 | 备注 |
 |---|---|---|---|
-| Seedance 2.0 | `doubao-seedance-2-0-260128` | 15s | **唯一支持 4k** |
+| Seedance 2.5 flash | `doubao-seedance-2-5-flash-261115` | 30s | 480p/720p，支持 mp4/mov，不支持 draft；素材上限 图10/视频5/音频5 |
+| Seedance 2.0 | `doubao-seedance-2-0-260128` | 15s | 480p/720p/1080p/4k |
 | Seedance 2.0 fast | `doubao-seedance-2-0-fast-260128` | 15s | 不支持 1080p |
 | Seedance 2.0 mini | `doubao-seedance-2-0-mini-260615` | 15s | 不支持 1080p |
 
-> `1080p` 在**参考图场景下不支持**；`4k` 仅 Seedance 2.0。
+> `1080p` 在**参考图场景下不支持**；`4k` 支持 Seedance 2.5 与 Seedance 2.0。
 
 ## 10. 样片模式（Draft）
 

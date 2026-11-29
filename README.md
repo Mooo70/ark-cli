@@ -146,7 +146,7 @@ ark video "产品旋转展示" --draft -d 5
 | `ark cost -R 480p -d 8` | 只算钱，不发请求 |
 | `ark config set api-key <KEY>` | 保存 Key |
 | `ark video ... --dry-run` | 打印请求体，不真发 |
-| `npm run selftest` | 离线自检（40 项断言） |
+| `npm run selftest` | 离线自检（45 项断言） |
 
 ### 提示词优化（`ark prompt` / 网页「✨ 优化提示词」）
 
@@ -317,9 +317,9 @@ ark image "测试" --dry-run
 | 模型 | 元/张 | 尺寸档 | 输出格式 | 组图 |
 |---|---|---|---|---|
 | `seedream-4.0` | 0.20 | 1K/2K/4K | jpeg | ✅ |
-| `seedream-4.5` | 0.25 | 2K/4K | jpeg | ✅ |
+| `seedream-4.5`（已下线） | 0.25（EOS 2026-11-24） | 2K/4K | jpeg | ✅ |
 | `seedream-5.0-flash` | 0.12 | 1K/1.5K/2K | png/jpeg | ❌ |
-| `seedream-5.0-lite` | 0.22 | 2K/3K/4K | png/jpeg | ✅ |
+| `seedream-5.0-lite`（已下线） | 0.22（EOS 2026-11-24） | 2K/3K/4K | png/jpeg | ✅ |
 | `seedream-5.0-pro` | 0.30 起 | 1K/1.5K/2K | png/jpeg | ❌ |
 | `seedream-5.5` | 0.13 起 + 输入图 0.05/张 | 1K/1.5K/2K | png/jpeg | ❌ |
 

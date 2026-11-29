@@ -2464,12 +2464,13 @@ function clearImgDead(key) {
 }
 function renderImgModelOptions() {
   const dead = imgDeadSet();
-  const opts = imgModels
+  const sorted = [...imgModels].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
+  const opts = sorted
     .map(
       (m) =>
-        `<option value="${m.key}"${dead.has(m.key) ? ' data-dead="1"' : ''}>[${escapeHtml((appState?.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商')}] ${escapeHtml(m.label)} · ${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${
+        `<option value="${m.key}"${dead.has(m.key) || m.deprecated ? ' data-dead="1"' : ''}>[${escapeHtml((appState?.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商')}] ${escapeHtml(m.label)} · ${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${
           m.pricePerRef ? ` (+${m.pricePerRef}/参考图)` : ''
-        }${dead.has(m.key) ? ' · 未开通' : ''}</option>`,
+        }${m.deprecated ? ' · ⚠ 已下线' : dead.has(m.key) ? ' · 未开通' : ''}</option>`,
     )
     .join('');
   $('imgModel').innerHTML =
@@ -2602,11 +2603,13 @@ function renderImageForm() {
   const hasPrice = m.pricePerImage !== null && m.pricePerImage !== undefined;
   const tierHint = m.priceTiers ? '（按像素分档）' : '';
   const refHint = m.pricePerRef ? ` + 参考图 ${m.pricePerRef}元/张` : '';
-  $('imgModelHint').textContent = !hasPrice
-    ? '自定义 Model ID · 费用以官网为准'
-    : m.group
-      ? `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 支持组图`
-      : `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 不支持组图`;
+  $('imgModelHint').textContent = m.deprecated
+    ? `⚠ ${m.deprecatedNote || '官方已下线，请切换其他在役模型'}`
+    : !hasPrice
+      ? '自定义 Model ID · 费用以官网为准'
+      : m.group
+        ? `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 支持组图`
+        : `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 不支持组图`;
   $('imgSizeHint').textContent = `${(m.sizes || []).join(' / ')} → ${imgPreviewPx(imgCur.size, imgCur.ratio)}`;
   $('imgCountHint').textContent = m.group ? '要几张就发几次请求，按实际张数计费' : '该模型只能出单张';
   renderImgRefs();
@@ -2920,13 +2923,18 @@ function renderImgCompare() {
   }
   box.style.display = '';
   const dead = imgDeadSet();
-  box.innerHTML = imgModels
+  const sorted = [...imgModels].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
+  box.innerHTML = sorted
     .map(
       (m) =>
         `<label class="tg"><input type="checkbox" class="cmpchk" value="${m.key}" ${
-          m.key === imgCur.model ? 'checked' : ''
+          m.key === imgCur.model && !m.deprecated ? 'checked' : ''
         } /> ${escapeHtml(m.label.replace('Doubao-Seedream-', ''))} · ${(imgUnitCostDetail(m, imgCur.size, imgCur.ratio, imgRefs.length).unit ?? m.pricePerImage)}元${
-          dead.has(m.key) ? '<span style="color:var(--err)"> · 未开通</span>' : ''
+          m.deprecated
+            ? '<span style="color:var(--err)"> · 已下线</span>'
+            : dead.has(m.key)
+              ? '<span style="color:var(--err)"> · 未开通</span>'
+              : ''
         }</label>`,
     )
     .join('');
@@ -3275,7 +3283,7 @@ $('imgRun').onclick = async () => {
       } else {
         const failedLabel = imgModelOf(imgCur.model).label;
         markImgDead(imgCur.model);
-        const fallback = imgModels.find((x) => x.key !== imgCur.model && !imgDeadSet().has(x.key));
+        const fallback = imgModels.find((x) => x.key !== imgCur.model && !x.deprecated && !imgDeadSet().has(x.key));
         if (fallback) {
           imgCur.model = fallback.key;
           renderImgModelOptions();

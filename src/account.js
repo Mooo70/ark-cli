@@ -82,13 +82,17 @@ export async function listActivations({ ak, sk, pageSize = 100, maxPages = 10 } 
 }
 
 const norm = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const stripDateSuffix = (s) => String(s || '').trim().replace(/[-_\s]?(?:20)?\d{6}$/, '');
 
-/** 官方 FoundationModelName 常去掉日期后缀（doubao-seedance-2-5-260628 → doubao-seedance-2-5），用前缀匹配。 */
+/** 官方 FoundationModelName 常去掉日期后缀（doubao-seedance-2-5-260628 → doubao-seedance-2-5）；剥离日期后再精确匹配，避免 2.5 误匹配 2.5-flash。 */
 export function nameMatches(found, known) {
   const a = norm(found);
   const b = norm(known);
   if (!a || !b) return false;
-  return a === b || b.startsWith(a) || a.startsWith(b);
+  if (a === b) return true;
+  const aBase = norm(stripDateSuffix(found));
+  const bBase = norm(stripDateSuffix(known));
+  return Boolean(aBase && bBase && aBase === bBase);
 }
 
 export function isVideoModel(item) {

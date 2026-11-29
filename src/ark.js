@@ -113,7 +113,6 @@ export function buildPayload(opts) {
   if (opts.executionExpiresAfter) payload.execution_expires_after = Number(opts.executionExpiresAfter);
   if (opts.priority !== undefined && opts.priority !== null) payload.priority = Number(opts.priority);
   if (opts.safetyIdentifier) payload.safety_identifier = opts.safetyIdentifier;
-  if (opts.serviceTier && opts.serviceTier !== 'default') payload.service_tier = opts.serviceTier;
   if (opts.draft) payload.draft = true;
   if (opts.taskType && opts.taskType !== 'auto') payload.omni_reference_task_type = opts.taskType;
   if (opts.extra && typeof opts.extra === 'object') Object.assign(payload, opts.extra);
@@ -201,6 +200,21 @@ export function slugify(text, max = 40) {
     .replace(/^[-.]+|[-.]+$/g, '')
     .trim();
   return (base || 'video').slice(0, max);
+}
+
+/** 按请求输出格式或下载 URL 决定视频落盘后缀（避免 mov 存成 mp4）。 */
+export function videoExtOf(url, outputFormat) {
+  if (String(outputFormat || '').toLowerCase() === 'mov') return '.mov';
+  if (/\.mov(?:$|\?)/i.test(String(url || ''))) return '.mov';
+  return '.mp4';
+}
+
+/** 按尾帧 URL 决定落盘后缀；官方尾帧默认返回 JPEG。 */
+export function lastFrameExtOf(url) {
+  const s = String(url || '');
+  if (/\.png(?:$|\?)/i.test(s)) return '.png';
+  if (/\.webp(?:$|\?)/i.test(s)) return '.webp';
+  return '.jpg';
 }
 
 export function stamp(d = new Date()) {

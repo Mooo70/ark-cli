@@ -53,7 +53,8 @@ output_format / draft / draft_task
 
 | 模型 | Model ID | 分辨率 | 时长 | 4k | 样片 |
 |---|---|---|---|---|---|
-| Seedance 2.5 | `doubao-seedance-2-5-260628` | 480p/720p/1080p | 4–30s | ❌ | ✅ |
+| Seedance 2.5 | `doubao-seedance-2-5-260628` | 480p/720p/1080p/4k | 4–30s | ✅ | ✅ |
+| Seedance 2.5 flash | `doubao-seedance-2-5-flash-261115` | 480p/720p | 4–30s | ❌ | ❌ |
 | Seedance 2.0 | `doubao-seedance-2-0-260128` | 480p/720p/1080p/4k | 4–15s | ✅ | ❌ |
 | 2.0 fast | `doubao-seedance-2-0-fast-260128` | 480p/720p | 4–15s | ❌ | ❌ |
 | 2.0 mini | `doubao-seedance-2-0-mini-260615` | 480p/720p | 4–15s | ❌ | ❌ |
@@ -64,13 +65,14 @@ output_format / draft / draft_task
 
 | 模型 | 480p | 720p | 1080p | 4k |
 |---|---|---|---|---|
-| 2.5 | 0.672 | 1.512 | 3.742 | — |
+| 2.5 | 0.672 | 1.512 | 3.742 | 6.026 |
+| 2.5 flash | 0.442 | 0.994 | — | — |
 | 2.0 | 0.442 | 0.994 | 2.479 | 5.054 |
 | 2.0 fast | 0.355 | 0.799 | — | — |
 | 2.0 mini | 0.221 | 0.497 | — | — |
 
 推导公式（官方只给「元/百万 token」）：`tokens/s = 宽 × 高 × 帧率 / 1024`，`元/秒 = tokens/s × 单价 / 1e6`。
-2.5 已用官方三个示例点校验吻合（0.6725→0.67、1.512→1.51、3.7422→3.74）。
+2.5 四档（0.6725→0.67、1.512→1.51、3.7422→3.74、6.0264→6.03）与 2.5 flash 两档（0.4419→0.44、0.9936→0.99）均已与官方示例校验吻合。
 
 **别拿 480p 和 1080p 的差价当「小钱」**：12 秒 480p ≈ 8 元，12 秒 1080p ≈ 45 元，差 37 元。这是最容易被用户抓到的估算错误。
 
@@ -103,9 +105,9 @@ output_format / draft / draft_task
 |---|---|---|---|---|---|
 | 5.5 | `doubao-seedream-5-5-261028` | 0.13 起 + 输入图 0.05 | 1K/1.5K/2K | png/jpeg | ❌ |
 | 4.0 | `doubao-seedream-4-0-20260415` | 0.20 | 1K/2K/4K | jpeg | ✅ |
-| 4.5 | `doubao-seedream-4-5-251128` | 0.25 | 2K/4K | jpeg | ✅ |
+| 4.5（已下线） | `doubao-seedream-4-5-251128` | 0.25（EOS 2026-11-24） | 2K/4K | jpeg | ✅ |
 | 5.0-flash | `doubao-seedream-5-0-flash-260915` | 0.12 | 1K/1.5K/2K | png/jpeg | ❌ |
-| 5.0-lite | `doubao-seedream-5-0-260128` | 0.22 | 2K/3K/4K | png/jpeg | ✅ |
+| 5.0-lite（已下线） | `doubao-seedream-5-0-260128` | 0.22（EOS 2026-11-24） | 2K/3K/4K | png/jpeg | ✅ |
 | 5.0-pro | `doubao-seedream-5-0-pro-260628` | 0.30 起 | 1K/1.5K/2K | png/jpeg | ❌ |
 
 **5.0 是三条独立产品线**（flash 快而便宜 / pro 画质 / lite 组图），ID 与能力各不相同，不要当成同一模型的档位。

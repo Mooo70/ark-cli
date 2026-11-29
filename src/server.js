@@ -8,7 +8,7 @@ import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, e
 import { normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { probeVideo } from './probe.js';
 import { presetList } from './presets.js';
-import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, queryTask, slugify, stamp, waitTask } from './ark.js';
+import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, slugify, stamp, videoExtOf, waitTask } from './ark.js';
 import { normalizeVideoOptions } from './cli.js';
 import { buildVideoContext, optimizePrompt, resolveLlmTarget } from './prompt.js';
 import { BALANCE_THRESHOLD, buildAccountReport, resolveAccessKey } from './account.js';
@@ -109,6 +109,7 @@ function modelList() {
     duration: m.duration,
     audio: m.audio,
     draft: m.draft,
+    limits: m.limits || null,
     pricePerSecond: m.pricePerSecond,
   }));
 }
@@ -127,6 +128,8 @@ function imageModelList() {
     pricePerImage: m.pricePerImage,
     pricePerRef: m.pricePerRef || 0,
     priceTiers: m.priceTiers || null,
+    deprecated: Boolean(m.deprecated),
+    deprecatedNote: m.deprecatedNote || null,
   }));
 }
 
@@ -169,7 +172,8 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
     remoteSucceeded = true;
     const url = task.content?.video_url;
     if (!url) throw new Error('任务成功但没有 video_url');
-    const filename = `${slugify(opts.prompt || 'video')}-${stamp()}.mp4`;
+    const ext = videoExtOf(url, opts.outputFormat);
+    const filename = `${slugify(opts.prompt || 'video')}-${stamp()}${ext}`;
     const saved = await download(url, OUTPUT_DIR, filename);
     entry.status = 'succeeded';
     entry.file = filename;
@@ -185,7 +189,8 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
     if (task.content?.last_frame_url) {
       entry.lastFrameUrl = task.content.last_frame_url;
       try {
-        entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.mp4$/, '-lastframe.png'));
+        const lfExt = lastFrameExtOf(task.content.last_frame_url);
+        entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`));
       } catch {
         // 尾帧下载失败不影响主产物
       }
@@ -237,7 +242,7 @@ async function recoverTaskFromRemote({ id, apiKey }) {
     entry.error = '任务成功但没有 video_url';
     return entry;
   }
-  const ext = /\.mov(?:$|\?)/i.test(remoteUrl) ? '.mov' : '.mp4';
+  const ext = videoExtOf(remoteUrl);
   const filename = `恢复任务-${id}${ext}`;
   let saved;
   try {
@@ -259,7 +264,8 @@ async function recoverTaskFromRemote({ id, apiKey }) {
   entry.framespersecond = task.framespersecond;
   if (task.content?.last_frame_url) {
     try {
-      entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, '-lastframe.png'));
+      const lfExt = lastFrameExtOf(task.content.last_frame_url);
+      entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`));
     } catch {
       /* 尾帧恢复失败不影响主产物 */
     }
@@ -285,34 +291,28 @@ async function handleCreate(body) {
       resolution: body.resolution,
       ratio: body.ratio,
       duration: body.duration,
-      image: firstFrame && firstFrame.startsWith('data:') ? firstFrame : undefined,
-      'last-frame': lastFrame && lastFrame.startsWith('data:') ? lastFrame : undefined,
+      image: firstFrame || undefined,
+      'last-frame': lastFrame || undefined,
       ref: refImages,
       video: Array.isArray(body.refVideos) ? body.refVideos : [],
       audio: Array.isArray(body.refAudios) ? body.refAudios : [],
       'task-type': body.taskType || 'auto',
+      seed: body.seed === '' || body.seed === undefined ? undefined : body.seed,
+      draft: Boolean(body.draft) && !body.draftFrom,
       'draft-from': body.draftFrom || undefined,
       'camera-fixed': Boolean(body.cameraFixed),
       'return-last-frame': Boolean(body.returnLastFrame),
       'output-format': body.outputFormat || undefined,
       'callback-url': body.callbackUrl || undefined,
       'safety-id': body.safetyIdentifier || undefined,
-      'service-tier': body.serviceTier || undefined,
       expires: body.executionExpiresAfter || undefined,
       priority: body.priority === '' || body.priority === undefined ? undefined : body.priority,
     });
   } catch (err) {
     return { code: 400, body: { ok: false, error: err.message } };
   }
-  // 非 data: 的本地路径/URL 直接交给 toRef
-  if (firstFrame && !String(firstFrame).startsWith('data:')) opts.firstFrame = firstFrame;
-  if (lastFrame && !String(lastFrame).startsWith('data:')) opts.lastFrame = lastFrame;
   opts.generateAudio = body.generateAudio !== false;
   opts.watermark = Boolean(body.watermark);
-  // 出正式片时不能同时带 draft:true，否则等于让平台「再出一个样片」
-  opts.draft = Boolean(body.draft) && !opts.draftFrom;
-  // 官方：draft 只出 480p。统一归一，别让请求里同时出现 1080p 误导计费判断
-  if (opts.draft) opts.resolution = '480p';
 
   let apiKey;
   try {

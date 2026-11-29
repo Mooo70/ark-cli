@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, CONFIG_DIR, readConfig, resolveApiKey, writeConfig } from './config.js';
 import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost, unitImagePrice } from './models.js';
-import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, queryTask, waitTask, slugify, stamp } from './ark.js';
+import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, waitTask, slugify, stamp, videoExtOf } from './ark.js';
 import { buildImagePayload, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAccessKey } from './account.js';
 import { canonicalQuery, signedRequest, toXDate } from './sign.js';
@@ -30,8 +30,8 @@ const HELP = `ark — 火山方舟生视频 CLI（Seedance 系列）
   ark config show                    查看当前配置
 
 video 选项
-  -m, --model <名>        ${DEFAULT_MODEL}（默认）| seedance-2.0 | seedance-2.0-fast | seedance-2.0-mini | 完整 model id
-  -R, --resolution <档>   480p | 720p（默认）| 1080p
+  -m, --model <名>        ${DEFAULT_MODEL}（默认）| seedance-2.5-flash | seedance-2.0 | 2.0-fast | 2.0-mini | 完整 model id
+  -R, --resolution <档>   480p | 720p（默认）| 1080p | 4k（2.5 / 2.0 支持 4k）
       --ratio <比例>      16:9 | 4:3 | 1:1 | 3:4 | 9:16 | 21:9 | adaptive（默认 adaptive）
   -d, --duration <秒>     4-30，或 -1 让模型自选（默认 -1）
   -i, --image <文件>      首帧图（本地路径或 URL）
@@ -69,7 +69,6 @@ image 选项
       --expires <秒>              任务超时阈值 3600-259200（默认 48 小时）
       --priority <0-9>            调度优先级，越大越优先
       --safety-id <字符串>        终端用户标识（风控/审计用）
-      --service-tier <等级>       default | flex（2.5 暂不支持 flex）
   -o, --out <目录>        产物目录（默认 ./output）
       --timeout <秒>      轮询上限（默认 1200）
       --body '<JSON>'     透传/覆盖请求体字段
@@ -211,7 +210,9 @@ export function normalizeVideoOptions(flags) {
 
   if (outputFormat && !['mp4', 'mov'].includes(outputFormat)) fail('--output-format 只支持 mp4 / mov');
   if (callbackUrl && !/^https?:\/\//i.test(callbackUrl)) fail('--callback-url 必须是 http(s) 地址');
-  if (serviceTier && !['default', 'flex'].includes(serviceTier)) fail('--service-tier 只支持 default / flex（2.5 暂不支持 flex）');
+  if (serviceTier && serviceTier !== 'default') {
+    fail('火山方舟视频生成接口未开放 service_tier（flex 低优半价仅支持文本 Chat/Responses API）');
+  }
 
   let executionExpiresAfter;
   const rawExpires = pick(flags, 'expires');
@@ -288,7 +289,18 @@ export function normalizeVideoOptions(flags) {
     fail('首帧/首尾帧任务要求 --ratio 必须为 adaptive（输出比例自动跟随首帧图片）');
   }
   if (!prompt.trim() && !firstFrame && refImages.length === 0 && refVideos.length === 0 && refAudios.length === 0) {
-    fail('至少要给一句提示词，或一张首帧/参考图，或一段参考视频');
+    fail('至少要给一句提示词，或一张首帧/参考图，或一段参考视频/音频');
+  }
+  if (model.limits) {
+    if (model.limits.images && refImages.length > model.limits.images) {
+      fail(`${model.label} 最多支持 ${model.limits.images} 张参考图，收到 ${refImages.length} 张`);
+    }
+    if (model.limits.videos && refVideos.length > model.limits.videos) {
+      fail(`${model.label} 最多支持 ${model.limits.videos} 个参考视频，收到 ${refVideos.length} 个`);
+    }
+    if (model.limits.audios && refAudios.length > model.limits.audios) {
+      fail(`${model.label} 最多支持 ${model.limits.audios} 段参考音频，收到 ${refAudios.length} 段`);
+    }
   }
 
   // 样片模式：官方只出 480p，resolution 传什么都不影响这一步，所以直接按 480p 提交。
@@ -542,7 +554,8 @@ async function runVideo(opts, flags) {
   if (!url) fail(`任务成功但没有 video_url：${JSON.stringify(task)}`);
 
   const outDir = path.resolve(pick(flags, 'out', 'o') || 'output');
-  const filename = `${slugify(opts.prompt || 'video')}-${stamp()}.mp4`;
+  const ext = videoExtOf(url, opts.outputFormat);
+  const filename = `${slugify(opts.prompt || 'video')}-${stamp()}${ext}`;
   const saved = await download(url, outDir, filename);
 
   const tokens = task.usage?.completion_tokens ?? task.usage?.total_tokens;
@@ -553,7 +566,8 @@ async function runVideo(opts, flags) {
   console.log(`完成      ${saved}`);
   console.log(`规格      ${task.resolution || opts.resolution} · ${task.ratio || opts.ratio} · ${task.duration || opts.duration}s · ${task.framespersecond || '?'}fps`);
   if (task.content?.last_frame_url) {
-    const lfName = filename.replace(/\.mp4$/, '-lastframe.png');
+    const lfExt = lastFrameExtOf(task.content.last_frame_url);
+    const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
     const lf = await download(task.content.last_frame_url, outDir, lfName);
     console.log(`尾帧      ${lf}`);
   }
@@ -789,11 +803,11 @@ function cmdModels() {
             : String(m.pricePerImage);
     console.log(
       `${key.padEnd(21)}${m.id.padEnd(33)}${(m.sizes || []).join('/').padEnd(18)}` +
-        `${(m.formats || []).join('/').padEnd(12)}${priceLabel.padEnd(14)}${m.group ? '支持' : '不支持'}`,
+        `${(m.formats || []).join('/').padEnd(12)}${priceLabel.padEnd(14)}${m.group ? '支持' : '不支持'}${m.deprecated ? '  [已下线]' : ''}`,
     );
   }
   console.log(`\n默认模型 ${DEFAULT_MODEL}（视频）/ ${DEFAULT_IMAGE_MODEL}（图片）；换模型用 -m，也可直接传完整 Model ID`);
-  console.log('单价来源：官方 token 单价 × token 用量公式折算（2.5 三档已与官方示例三点校验），仅供参考，实际按 token 结算');
+  console.log('单价来源：官方 token 单价 × token 用量公式折算（2.5 四档与 2.5-flash 两档均已与官方示例校验），仅供参考，实际按 token 结算');
 }
 
 function cmdCost(flags) {
@@ -933,13 +947,18 @@ async function selftest() {
     assert(cost === 5.38, `得到 ${cost}`);
   });
   check('分辨率非法时被拦截', () => {
-    let threw = false;
+    let threw = 0;
     try {
-      normalizeVideoOptions({ resolution: '4k', prompt: 'x' });
+      normalizeVideoOptions({ resolution: '8k', prompt: 'x' });
     } catch {
-      threw = true;
+      threw++;
     }
-    assert(threw, '4k 应该被拒');
+    try {
+      normalizeVideoOptions({ model: 'seedance-2.5-flash', resolution: '1080p', prompt: 'x' });
+    } catch {
+      threw++;
+    }
+    assert(threw === 2, `只拦下 ${threw} 条`);
   });
   check('时长越界被拦截', () => {
     let threw = false;
@@ -991,18 +1010,65 @@ async function selftest() {
   check('文件名安全化', () => {
     assert(slugify('a/b:c*?"<>|d') === 'abcd', `得到 ${slugify('a/b:c*?"<>|d')}`);
   });
-  check('价格表：四个视频模型 480p 8s 均可估算', () => {
-    const cases = [['seedance-2.5', 5.38], ['seedance-2.0', 3.54], ['seedance-2.0-fast', 2.84], ['seedance-2.0-mini', 1.77]];
+  check('价格表：五个视频模型 480p 8s 均可估算', () => {
+    const cases = [
+      ['seedance-2.5', 5.38],
+      ['seedance-2.5-flash', 3.54],
+      ['seedance-2.0', 3.54],
+      ['seedance-2.0-fast', 2.84],
+      ['seedance-2.0-mini', 1.77],
+    ];
     for (const [key, want] of cases) {
       const got = estimateCost(MODELS[key], '480p', 8);
       assert(got === want, `${key} 得到 ${got}，期望 ${want}`);
     }
   });
-  check('能力边界：fast/mini 只到 720p，4k 仅 2.0', () => {
+  check('能力边界：2.5-flash/2.0-fast/mini 只到 720p，2.5 与 2.0 支持 4k', () => {
+    assert(!MODELS['seedance-2.5-flash'].resolutions.includes('1080p'), '2.5-flash 不该有 1080p');
     assert(!MODELS['seedance-2.0-fast'].resolutions.includes('1080p'), 'fast 不该有 1080p');
     assert(!MODELS['seedance-2.0-mini'].resolutions.includes('1080p'), 'mini 不该有 1080p');
     assert(MODELS['seedance-2.0'].resolutions.includes('4k'), '2.0 应有 4k');
-    assert(!MODELS['seedance-2.5'].resolutions.includes('4k'), '2.5 不该有 4k');
+    assert(MODELS['seedance-2.5'].resolutions.includes('4k'), '2.5 应有 4k');
+  });
+  check('Seedance 2.5-flash：别名/时长/不支持 draft/素材上限拦截', () => {
+    const m = resolveModel('2.5-flash');
+    assert(m.id === 'doubao-seedance-2-5-flash-261115', `ID 错：${m.id}`);
+    assert(resolveModel('25flash').key === 'seedance-2.5-flash', '别名 25flash 失效');
+    assert(m.duration.max === 30 && m.draft === false, '2.5-flash 时长或 draft 属性错');
+    assert(estimateCost(m, '480p', 5) === 2.21 && estimateCost(m, '720p', 5) === 4.97, '2.5-flash 5s 定价错');
+    let threw = 0;
+    try { normalizeVideoOptions({ model: '2.5-flash', prompt: 'x', draft: true }); } catch { threw++; }
+    const refs11 = Array.from({ length: 11 }, (_, i) => `https://example.com/${i}.png`);
+    try { normalizeVideoOptions({ model: '2.5-flash', prompt: 'x', ref: refs11 }); } catch { threw++; }
+    const vids6 = Array.from({ length: 6 }, (_, i) => `https://example.com/${i}.mp4`);
+    try { normalizeVideoOptions({ model: '2.5-flash', prompt: 'x', video: vids6 }); } catch { threw++; }
+    assert(threw === 3, `2.5-flash 约束只拦下 ${threw}/3 条`);
+  });
+  check('Seedance 2.5 4K：定价 5s=30.13 元且支持 draft 升清 4K', () => {
+    const m = resolveModel('seedance-2.5');
+    assert(estimateCost(m, '4k', 5) === 30.13, `2.5 4k 5s 得到 ${estimateCost(m, '4k', 5)}`);
+    const opts = normalizeVideoOptions({ 'draft-from': 'cgt-4k', resolution: '4k' });
+    assert(opts.resolution === '4k' && opts.draft === false, 'draft 升清 4k 失败');
+  });
+  check('视频接口拦截 service-tier=flex 且不透传 service_tier', () => {
+    let threw = false;
+    try { normalizeVideoOptions({ prompt: 'x', 'service-tier': 'flex' }); } catch { threw = true; }
+    assert(threw, 'flex 应被拒');
+    const opts = normalizeVideoOptions({ prompt: 'x', resolution: '480p', duration: 5 });
+    const payload = buildPayload({ ...opts, serviceTier: 'flex', content: buildContent(opts) });
+    assert(!('service_tier' in payload), 'buildPayload 不应透传 service_tier');
+  });
+  check('落盘后缀推导：mov/mp4 与尾帧 jpg/png 准确区分', () => {
+    assert(videoExtOf('https://cdn.example/a.mp4?sign=1', 'mov') === '.mov', 'outputFormat=mov 应存 .mov');
+    assert(videoExtOf('https://cdn.example/a.mov?sign=1') === '.mov', 'mov URL 应存 .mov');
+    assert(videoExtOf('https://cdn.example/a.mp4?sign=1') === '.mp4', '默认应存 .mp4');
+    assert(lastFrameExtOf('https://cdn.example/frame.jpeg?sign=1') === '.jpg', '尾帧默认应存 .jpg');
+    assert(lastFrameExtOf('https://cdn.example/frame.png?sign=1') === '.png', 'png 尾帧应存 .png');
+  });
+  check('已下线生图模型标记（4.5 / 5.0-lite 标注 EOS）', () => {
+    assert(IMAGE_MODELS['seedream-4.5'].deprecated === true, '4.5 应标已下线');
+    assert(IMAGE_MODELS['seedream-5.0-lite'].deprecated === true, '5.0-lite 应标已下线');
+    assert(!IMAGE_MODELS['seedream-5.5'].deprecated && !IMAGE_MODELS['seedream-4.0'].deprecated, '在役模型不应标已下线');
   });
   check('签名 x-date 格式', () => {
     assert(toXDate(new Date('2026-11-05T04:40:00.123Z')) === '20261105T044000Z', '格式错');
@@ -1052,8 +1118,10 @@ async function selftest() {
     assert(r.met === false, 'met 应为 false');
     assert(r.warnings.some((w) => w.includes('低于 200')), '缺少余额警告');
   });
-  check('官方模型名前后缀匹配', () => {
+  check('官方模型名前后缀匹配（不把 2.5 误匹配为 2.5-flash）', () => {
     assert(nameMatches('doubao-seedance-2-5', 'doubao-seedance-2-5-260628'), '前缀匹配失效');
+    assert(!nameMatches('doubao-seedance-2-5', 'doubao-seedance-2-5-flash-261115'), '2.5 误匹配到 2.5-flash');
+    assert(nameMatches('doubao-seedance-2-5-flash', 'doubao-seedance-2-5-flash-261115'), '2.5-flash 匹配失效');
     assert(!nameMatches('doubao-seed-1-8', 'doubao-seedance-2-5-260628'), '误匹配');
   });
 

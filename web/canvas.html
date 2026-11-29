@@ -691,7 +691,7 @@ function nodeHTML(n) {
     body = `<div class="node-body">
       <textarea class="f-prompt" placeholder="画面描述">${esc(d.prompt)}</textarea>
       <div class="row">
-        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
+        <select class="f-model">${[...models].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated))).map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}${x.deprecated ? ' (已下线)' : ''}</option>`).join('')}</select>
         <select class="f-size fixed" style="width:74px">${(m ? m.sizes : []).map((s) => `<option value="${s}"${d.size === s || (!d.size && (m ? m.sizes.indexOf(s) : 0) === 0) ? ' selected' : ''}>${s}</option>`).join('')}</select>
         <select class="f-count fixed" style="width:52px">${(m && m.group === false ? [1] : [1, 2, 3, 4]).map((c) => `<option value="${c}"${(d.count || 1) === c ? ' selected' : ''}>${c}张</option>`).join('')}</select>
       </div>
@@ -727,7 +727,7 @@ function nodeHTML(n) {
     body = `<div class="node-body">
       <textarea class="f-prompt" placeholder="镜头描述 / 动作 / 运镜">${esc(d.prompt)}</textarea>
       <div class="row">
-        <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
+        <select class="f-model">${[...models].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated))).map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}${x.deprecated ? ' (已下线)' : ''}</option>`).join('')}</select>
         <input class="f-duration fixed" type="number" style="width:54px" min="${m && m.duration ? m.duration.min : 4}" max="${m && m.duration ? m.duration.max : 30}" value="${dur}" title="时长（秒）" />
       </div>
       <div class="chips">${(m ? m.resolutions : []).map((r) => `
