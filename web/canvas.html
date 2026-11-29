@@ -686,12 +686,14 @@ function nodeHTML(n) {
     const error = (attempt && attempt.error) || d.error;
     const cost = attempt && attempt.cost != null ? attempt.cost : d.cost;
     const elapsed = attempt && attempt.elapsed != null ? attempt.elapsed : d.elapsed;
+    const refCount = collectInputs(n.id).refImages.length;
+    const estImg = canvasImgCost(m, d.size || m?.sizes?.[0] || '2K', d.ratio || '1:1', Number(d.count) || 1, refCount);
     body = `<div class="node-body">
       <textarea class="f-prompt" placeholder="画面描述">${esc(d.prompt)}</textarea>
       <div class="row">
         <select class="f-model">${models.map((x) => `<option value="${x.key}"${m && x.key === m.key ? ' selected' : ''}>[${esc((S.state?.providers || []).find((p) => p.key === x.provider)?.label || x.provider || '厂商')}] ${esc(x.label.replace('Doubao-', ''))}</option>`).join('')}</select>
         <select class="f-size fixed" style="width:74px">${(m ? m.sizes : []).map((s) => `<option value="${s}"${d.size === s || (!d.size && (m ? m.sizes.indexOf(s) : 0) === 0) ? ' selected' : ''}>${s}</option>`).join('')}</select>
-        <select class="f-count fixed" style="width:52px">${[1, 2, 3, 4].map((c) => `<option value="${c}"${(d.count || 1) === c ? ' selected' : ''}>${c}张</option>`).join('')}</select>
+        <select class="f-count fixed" style="width:52px">${(m && m.group === false ? [1] : [1, 2, 3, 4]).map((c) => `<option value="${c}"${(d.count || 1) === c ? ' selected' : ''}>${c}张</option>`).join('')}</select>
       </div>
       ${versions}
       ${files.length ? `<div class="thumbs">${files.map((f, i) => `
@@ -701,7 +703,7 @@ function nodeHTML(n) {
         </div>`).join('')}</div>` : ''}
       ${error ? `<div class="errbar">${esc(error)}</div>` : ''}
       <div class="kv">
-        ${cost != null ? `<span><b>¥${cost}</b></span>` : ''}
+        ${cost != null ? `<span><b>¥${cost}</b></span>` : estImg != null ? `<span>预计 <b>¥${estImg.toFixed(2)}</b></span>` : ''}
         ${elapsed != null ? `<span>${(elapsed / 1000).toFixed(1)}s</span>` : ''}
         ${list.length ? `<span>${list.length} 个版本</span>` : ''}
         ${st === 'running' ? '<span>生成中…</span>' : ''}
@@ -816,14 +818,17 @@ function bindNodeEvents() {
         n.data.model = t.value;
         const list = n.type === 'image' ? S.state.imageModels : S.state.models;
         const m = list.find((x) => x.key === t.value);
-        if (n.type === 'image') n.data.size = m && m.sizes ? m.sizes[0] : null;
+        if (n.type === 'image') {
+          n.data.size = m && m.sizes ? m.sizes[0] : null;
+          if (m && m.group === false) n.data.count = 1;
+        }
         if (n.type === 'video') n.data.resolution = m && m.resolutions ? m.resolutions[0] : null;
         markDirty();
         render();
         return;
       }
-      if (t.classList.contains('f-size')) { n.data.size = t.value; markDirty(); return; }
-      if (t.classList.contains('f-count')) { n.data.count = Number(t.value) || 1; markDirty(); return; }
+      if (t.classList.contains('f-size')) { n.data.size = t.value; markDirty(); render(); return; }
+      if (t.classList.contains('f-count')) { n.data.count = Number(t.value) || 1; markDirty(); render(); return; }
       if (t.classList.contains('f-duration')) {
         n.data.duration = Number(t.value) || 5;
         markDirty();
@@ -1745,14 +1750,60 @@ function openVersionCompare(n) {
   });
 }
 
+const IMG_LONG_SIDE = { '1K': 1024, '1.5K': 1536, '2K': 2048, '3K': 3072, '4K': 4096 };
+function canvasImgPixels(size = '2K', ratio = '1:1') {
+  const raw = String(size || '2K').trim();
+  const pm = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(raw);
+  if (pm) return Number(pm[1]) * Number(pm[2]);
+  const long = IMG_LONG_SIDE[raw.toUpperCase()];
+  if (!long) return null;
+  const rm = /^(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)$/.exec(String(ratio || '1:1').trim());
+  const aw = rm && Number(rm[1]) > 0 ? Number(rm[1]) : 1;
+  const ah = rm && Number(rm[2]) > 0 ? Number(rm[2]) : 1;
+  const r8 = (v) => Math.max(64, Math.round(v / 8) * 8);
+  let w = r8(aw >= ah ? long : (long * aw) / ah);
+  let h = r8(aw >= ah ? (long * ah) / aw : long);
+  for (let i = 0; i < 8; i++) {
+    if (w * h < 1280 * 720) { const k = Math.sqrt((1280 * 720) / (w * h)); w = r8(w * k); h = r8(h * k); continue; }
+    if (w > 4096 || h > 4096) { const k = Math.min(4096 / w, 4096 / h); w = r8(w * k); h = r8(h * k); continue; }
+    break;
+  }
+  return w * h;
+}
+function canvasImgCost(m, size = '2K', ratio = '1:1', count = 1, refCount = 0) {
+  if (!m || m.pricePerImage == null) return null;
+  const px = canvasImgPixels(size, ratio);
+  let out = m.pricePerImage;
+  if (Array.isArray(m.priceTiers) && m.priceTiers.length && px) {
+    const hit = m.priceTiers.find((t) => t.maxPixels == null || px <= t.maxPixels) || m.priceTiers[m.priceTiers.length - 1];
+    out = hit.price;
+  }
+  const unit = out + (Number(m.pricePerRef) || 0) * Math.max(0, Number(refCount) || 0);
+  return Math.round(unit * Math.max(1, Number(count) || 1) * 100) / 100;
+}
+
 function openBatchNode(n) {
   const list = n.type === 'image' ? S.state.imageModels : S.state.models;
+  const refCount = n.type === 'image' ? collectInputs(n.id).refImages.length : 0;
+  const effSizeOf = (m) => ((m.sizes || []).includes(n.data.size) ? n.data.size : (m.sizes?.[0] || n.data.size || '2K'));
+  const effCountOf = (m) => (m.group === false ? 1 : Number(n.data.count || 1));
   overlay.classList.add('on'); modal.className = 'modal';
-  modal.innerHTML = `<h3>批量生成 · ${esc(KIND_LABEL[n.type])}</h3><div class="list">${list.map((m) => `<label class="item"><input type="checkbox" class="bnModel" value="${esc(m.key)}" ${m.key === n.data.model ? 'checked' : ''}/><span class="nm">${esc(m.label)}</span><span class="mt">${n.type === 'image' ? (m.pricePerImage != null ? '¥' + m.pricePerImage + '/张' : '价格未知') : (m.pricePerSecond?.[n.data.resolution] != null ? '¥' + m.pricePerSecond[n.data.resolution] + '/s' : '当前分辨率不支持')}</span></label>`).join('')}</div>
+  modal.innerHTML = `<h3>批量生成 · ${esc(KIND_LABEL[n.type])}</h3><div class="list">${list.map((m) => {
+    const imgUnit = n.type === 'image' ? canvasImgCost(m, effSizeOf(m), n.data.ratio || '1:1', 1, refCount) : null;
+    const priceTxt = n.type === 'image'
+      ? (imgUnit != null ? `¥${imgUnit.toFixed(2)}/张${m.pricePerRef && refCount ? ` (含${refCount}参考图)` : ''}` : '价格未知')
+      : (m.pricePerSecond?.[n.data.resolution] != null ? '¥' + m.pricePerSecond[n.data.resolution] + '/s' : '当前分辨率不支持');
+    return `<label class="item"><input type="checkbox" class="bnModel" value="${esc(m.key)}" ${m.key === n.data.model ? 'checked' : ''}/><span class="nm">${esc(m.label)}</span><span class="mt">${priceTxt}</span></label>`;
+  }).join('')}</div>
     <div class="row"><label class="mt">消费上限 ¥</label><input id="bnBudget" value="20"/></div><div class="mt" id="bnEstimate"></div><div class="acts"><button id="bnClose">取消</button><button class="primary" id="bnRun">开始批量生成</button></div>`;
   const calc = () => {
     const keys = [...modal.querySelectorAll('.bnModel:checked')].map((x) => x.value); let total = 0;
-    for (const key of keys) { const m = list.find((x) => x.key === key); total += n.type === 'image' ? Number(m.pricePerImage || 0) * Number(n.data.count || 1) : Number(m.pricePerSecond?.[n.data.resolution] || 0) * Number(n.data.duration || 5); }
+    for (const key of keys) {
+      const m = list.find((x) => x.key === key);
+      total += n.type === 'image'
+        ? (canvasImgCost(m, effSizeOf(m), n.data.ratio || '1:1', effCountOf(m), refCount) || 0)
+        : Number(m.pricePerSecond?.[n.data.resolution] || 0) * Number(n.data.duration || 5);
+    }
     document.getElementById('bnEstimate').textContent = `${keys.length} 个模型 · 预计 ¥${total.toFixed(2)}`; return { keys, total };
   };
   modal.querySelectorAll('.bnModel').forEach((x) => x.onchange = calc); document.getElementById('bnBudget').oninput = calc; document.getElementById('bnClose').onclick = closeModal; calc();

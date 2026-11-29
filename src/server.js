@@ -125,6 +125,8 @@ function imageModelList() {
     maxImages: m.maxImages,
     maxRefs: m.maxRefs,
     pricePerImage: m.pricePerImage,
+    pricePerRef: m.pricePerRef || 0,
+    priceTiers: m.priceTiers || null,
   }));
 }
 

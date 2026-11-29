@@ -105,11 +105,16 @@ export const IMAGE_MODELS = {
     // 官方能力表：5.5 不支持生成组图（图层拆分是另一回事）
     group: false,
     maxImages: 1,
-    // 官方：最多输入 10 张参考图（5.0 pro / flash 官方也是 10，本表历来写 14，未动）
+    // 官方：最多输入 10 张参考图
     maxRefs: 10,
     // 官方按输出图像素分三档：≤261 万 0.13 / ≤463 万 0.23 / ≤830 万 0.52；另收输入图 0.05 元/张。
-    // 这里取最低档，实际以出图尺寸和参考图张数为准
     pricePerImage: 0.13,
+    pricePerRef: 0.05,
+    priceTiers: [
+      { maxPixels: 2610000, price: 0.13 },
+      { maxPixels: 4630000, price: 0.23 },
+      { maxPixels: 8300000, price: 0.52 },
+    ],
     // 2026-11-29 真机验证：1K 文生图 14.4s 出 png，订阅生效
     verified: true,
   },
@@ -142,7 +147,8 @@ export const IMAGE_MODELS = {
     // 官方能力表：5.0 pro / flash 暂不支持生成组图；图层拆分是另一回事，不在本工具的组图开关里
     group: false,
     maxImages: 1,
-    maxRefs: 14,
+    // 官方：最多输入 10 张参考图
+    maxRefs: 10,
     pricePerImage: 0.12,
   },
   'seedream-5.0-lite': {
@@ -163,9 +169,14 @@ export const IMAGE_MODELS = {
     // 官方能力表：5.0 pro 暂不支持生成组图
     group: false,
     maxImages: 1,
-    maxRefs: 14,
-    // 官方按像素分档：≤261 万 0.30 元，更大 0.60 元。这里取较低的档位，实际以出图尺寸为准
+    // 官方：最多输入 10 张参考图
+    maxRefs: 10,
+    // 官方按像素分档：≤261 万 0.30 元，更大 0.60 元
     pricePerImage: 0.3,
+    priceTiers: [
+      { maxPixels: 2610000, price: 0.3 },
+      { maxPixels: null, price: 0.6 },
+    ],
   },
 };
 
@@ -201,11 +212,40 @@ export function resolveImageModel(input) {
   };
 }
 
-/** 估算生图费用（元）。返回 null 表示没有内置价格。 */
-export function estimateImageCost(model, count = 1) {
-  const rate = model?.pricePerImage;
-  if (!rate) return null;
-  return Math.round(rate * count * 100) / 100;
+/** 解析像素字符串（如 2048x2048 / 2048×2048）为总像素数；无法解析返回 null。 */
+export function parseImagePixels(size) {
+  if (typeof size === 'number' && Number.isFinite(size) && size > 0) return size;
+  const m = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(String(size ?? '').trim());
+  return m ? Number(m[1]) * Number(m[2]) : null;
+}
+
+/**
+ * 计算单张生图成本（元）：输出像素分档价 + 输入参考图费用（如有）。
+ * 未传 size/pixels 时按最低档 pricePerImage 算，保持旧调用兼容。
+ */
+export function unitImagePrice(model, { size, pixels, refCount = 0 } = {}) {
+  if (!model) return null;
+  const px = pixels ?? parseImagePixels(size);
+  let outPrice = model.pricePerImage;
+  if (Array.isArray(model.priceTiers) && model.priceTiers.length && px) {
+    const hit =
+      model.priceTiers.find((t) => t.maxPixels == null || px <= t.maxPixels) ||
+      model.priceTiers[model.priceTiers.length - 1];
+    outPrice = hit.price;
+  }
+  if (outPrice == null) return null;
+  const refs = Math.max(0, Number(refCount) || 0);
+  const refPrice = Number(model.pricePerRef) || 0;
+  return Math.round((outPrice + refPrice * refs) * 10000) / 10000;
+}
+
+/** 估算生图费用（元）。返回 null 表示没有内置价格。
+ *  支持 estimateImageCost(model, count) 与 estimateImageCost(model, count, { size, pixels, refCount })。
+ */
+export function estimateImageCost(model, count = 1, opts = {}) {
+  const unit = unitImagePrice(model, opts);
+  if (unit == null) return null;
+  return Math.round(unit * count * 100) / 100;
 }
 
 /* ---------------- 对话模型（提示词优化用） ----------------

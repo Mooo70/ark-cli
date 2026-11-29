@@ -63,7 +63,7 @@ ark video "提示词" -R 480p -d 5
 ## 验证清单（每次改动必跑）
 
 ```bash
-node bin/ark.js --selftest                 # 离线断言，必须 16/16
+node bin/ark.js --selftest                 # 离线断言，必须 40/40
 node bin/ark.js models                     # 模型表能正常渲染
 node bin/ark.js cost -R 480p -d 8          # ≈ 5.38 元
 node bin/ark.js video "测试" -R 480p -d 5 --dry-run   # 请求体字段名正确

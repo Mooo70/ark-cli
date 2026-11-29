@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_FILE, CONFIG_DIR, readConfig, resolveApiKey, writeConfig } from './config.js';
-import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost } from './models.js';
+import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost, unitImagePrice } from './models.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, listTasks, queryTask, waitTask, slugify, stamp } from './ark.js';
 import { buildImagePayload, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAccessKey } from './account.js';
@@ -595,7 +595,10 @@ async function cmdImage(flags, positional) {
 
   if (!json) {
     if (compareKeys.length) {
-      const est = compareKeys.reduce((s, k) => s + (IMAGE_MODELS[k]?.pricePerImage || 0), 0);
+      const est = compareKeys.reduce(
+        (s, k) => s + (estimateImageCost(resolveImageModel(k), 1, { size: payload.size, refCount: opts.refs.length }) || 0),
+        0,
+      );
       console.log(`对比      ${compareKeys.join(' / ')}`);
       console.log(`规格      ${payload.size} · ${opts.ratio} · 每个模型 1 张`);
       console.log(`预估费用  ≈ ${Math.round(est * 100) / 100} 元（${compareKeys.length} 个模型）`);
@@ -605,9 +608,16 @@ async function cmdImage(flags, positional) {
         `规格      ${payload.size} · ${opts.ratio} · 连发 ${opts.count} 次` +
           `${opts.refs.length ? ` · 参考图 ${opts.refs.length} 张` : ''}${opts.watermark ? ' · 水印' : ''}`,
       );
-      const cost = estimateImageCost(opts.model, opts.count);
+      const costOpts = { size: payload.size, refCount: opts.refs.length };
+      const cost = estimateImageCost(opts.model, opts.count, costOpts);
+      const outUnit = unitImagePrice(opts.model, { size: payload.size, refCount: 0 });
+      const unit = unitImagePrice(opts.model, costOpts);
+      const detail =
+        opts.model.pricePerRef && opts.refs.length
+          ? `出图 ${outUnit} + 参考图 ${opts.model.pricePerRef}×${opts.refs.length} = ${unit} × ${opts.count} 张，仅供参考`
+          : `${unit} × ${opts.count} 张，仅供参考`;
       console.log(
-        `预估费用  ${cost === null ? '该模型未内置单价，以官网计费为准' : `≈ ${cost} 元（${opts.model.pricePerImage} × ${opts.count} 张，仅供参考）`}`,
+        `预估费用  ${cost === null ? '该模型未内置单价，以官网计费为准' : `≈ ${cost} 元（${detail}）`}`,
       );
     }
     console.log(`Key       ${source}`);
@@ -766,12 +776,20 @@ function cmdModels() {
         `${`${m.duration.min}-${m.duration.max}`.padEnd(12)}${price}`,
     );
   }
-  console.log('\n图片模型（ark image，单价按输出张数计，输入图不计费）');
+  console.log('\n图片模型（ark image，单价按输出张数计；5.5 按像素分档且输入图另计 0.05 元/张）');
   console.log('别名                 Model ID                        尺寸              格式        元/张         组图');
   for (const [key, m] of Object.entries(IMAGE_MODELS)) {
+    const priceLabel =
+      m.pricePerImage == null
+        ? '—'
+        : m.pricePerRef
+          ? `${m.pricePerImage}起+${m.pricePerRef}/图`
+          : m.priceTiers
+            ? `${m.pricePerImage}起`
+            : String(m.pricePerImage);
     console.log(
       `${key.padEnd(21)}${m.id.padEnd(33)}${(m.sizes || []).join('/').padEnd(18)}` +
-        `${(m.formats || []).join('/').padEnd(12)}${String(m.pricePerImage ?? '—').padEnd(14)}${m.group ? '支持' : '不支持'}`,
+        `${(m.formats || []).join('/').padEnd(12)}${priceLabel.padEnd(14)}${m.group ? '支持' : '不支持'}`,
     );
   }
   console.log(`\n默认模型 ${DEFAULT_MODEL}（视频）/ ${DEFAULT_IMAGE_MODEL}（图片）；换模型用 -m，也可直接传完整 Model ID`);
@@ -1098,6 +1116,27 @@ async function selftest() {
   });
   check('生图费用：4.0 三张 = 0.6 元', () => {
     assert(estimateImageCost(resolveImageModel('4.0'), 3) === 0.6, '费用算错');
+  });
+  check('5.5 / 5.0-pro 分档计费与 5.5 输入参考图计费', () => {
+    const m55 = resolveImageModel('5.5');
+    assert(estimateImageCost(m55, 1, { size: computeSize('1K', '1:1'), refCount: 0 }) === 0.13, '5.5 1K 1:1 应为 0.13');
+    assert(estimateImageCost(m55, 1, { size: computeSize('2K', '16:9'), refCount: 0 }) === 0.13, '5.5 2K 16:9 应为 0.13');
+    assert(estimateImageCost(m55, 1, { size: computeSize('2K', '1:1'), refCount: 0 }) === 0.23, '5.5 2K 1:1 应为 0.23');
+    assert(estimateImageCost(m55, 1, { size: '2880x2880', refCount: 0 }) === 0.52, '5.5 2880x2880 应为 0.52');
+    assert(estimateImageCost(m55, 1, { size: computeSize('2K', '1:1'), refCount: 2 }) === 0.33, '5.5 2K 1:1 + 2参考图 应为 0.33');
+    assert(estimateImageCost(m55, 1, { size: computeSize('1K', '1:1'), refCount: 3 }) === 0.28, '5.5 1K 1:1 + 3参考图 应为 0.28');
+    const pro = resolveImageModel('5.0-pro');
+    assert(estimateImageCost(pro, 1, { size: computeSize('2K', '16:9'), refCount: 2 }) === 0.3, '5.0-pro 2K 16:9 应为 0.30');
+    assert(estimateImageCost(pro, 1, { size: computeSize('2K', '1:1'), refCount: 2 }) === 0.6, '5.0-pro 2K 1:1 应为 0.60');
+  });
+  check('5.0 pro / flash 参考图上限统一为 10', () => {
+    assert(resolveImageModel('5.0-pro').maxRefs === 10, '5.0-pro maxRefs 应为 10');
+    assert(resolveImageModel('5.0-flash').maxRefs === 10, '5.0-flash maxRefs 应为 10');
+    let threw = 0;
+    const refs11 = Array.from({ length: 11 }, (_, i) => `https://example.com/${i}.png`);
+    try { normalizeImageOptions({ model: '5.0-pro', prompt: 'x', ref: refs11 }); } catch { threw++; }
+    try { normalizeImageOptions({ model: '5.0-flash', prompt: 'x', ref: refs11 }); } catch { threw++; }
+    assert(threw === 2, `11 张参考图只拦下 ${threw} 条`);
   });
   check('生图参数拦截：pro 张数 >1 被拒，尺寸越界被拒', () => {
     let threw = 0;

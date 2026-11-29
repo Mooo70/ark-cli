@@ -146,7 +146,7 @@ ark video "产品旋转展示" --draft -d 5
 | `ark cost -R 480p -d 8` | 只算钱，不发请求 |
 | `ark config set api-key <KEY>` | 保存 Key |
 | `ark video ... --dry-run` | 打印请求体，不真发 |
-| `npm run selftest` | 离线自检（34 项断言） |
+| `npm run selftest` | 离线自检（40 项断言） |
 
 ### 提示词优化（`ark prompt` / 网页「✨ 优化提示词」）
 

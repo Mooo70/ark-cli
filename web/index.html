@@ -2467,9 +2467,9 @@ function renderImgModelOptions() {
   const opts = imgModels
     .map(
       (m) =>
-        `<option value="${m.key}"${dead.has(m.key) ? ' data-dead="1"' : ''}>[${escapeHtml((appState?.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商')}] ${escapeHtml(m.label)} · ${m.pricePerImage} 元/张${
-          dead.has(m.key) ? ' · 未开通' : ''
-        }</option>`,
+        `<option value="${m.key}"${dead.has(m.key) ? ' data-dead="1"' : ''}>[${escapeHtml((appState?.providers || []).find((p) => p.key === m.provider)?.label || m.provider || '厂商')}] ${escapeHtml(m.label)} · ${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${
+          m.pricePerRef ? ` (+${m.pricePerRef}/参考图)` : ''
+        }${dead.has(m.key) ? ' · 未开通' : ''}</option>`,
     )
     .join('');
   $('imgModel').innerHTML =
@@ -2518,6 +2518,54 @@ function imgPreviewPx(size, ratio) {
   return `${w}×${h}`;
 }
 
+/** 按模型像素分档与参考图单价估算单张成本（数据来自 /api/state，不硬编码）。 */
+function imgUnitCostDetail(m, size, ratio, refCount = 0) {
+  if (!m || m.pricePerImage == null) return { unit: null, out: null, refCost: 0, refs: 0 };
+  const pxStr = imgPreviewPx(size, ratio);
+  const pm = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(String(pxStr));
+  const px = pm ? Number(pm[1]) * Number(pm[2]) : null;
+  let out = m.pricePerImage;
+  if (Array.isArray(m.priceTiers) && m.priceTiers.length && px) {
+    const hit = m.priceTiers.find((t) => t.maxPixels == null || px <= t.maxPixels) || m.priceTiers[m.priceTiers.length - 1];
+    out = hit.price;
+  }
+  const refs = Math.max(0, Number(refCount) || 0);
+  const refUnit = Number(m.pricePerRef) || 0;
+  const refCost = Math.round(refUnit * refs * 10000) / 10000;
+  const unit = Math.round((out + refCost) * 10000) / 10000;
+  return { unit, out, refCost, refUnit, refs };
+}
+
+function updateImgCostUI() {
+  const m = imgModelOf(imgCur.model);
+  const c = imgUnitCostDetail(m, imgCur.size, imgCur.ratio, imgRefs.length);
+  const per = c.unit;
+  const total = per == null ? null : Math.round(per * imgCur.count * 100) / 100;
+  const breakdown =
+    c.refUnit && c.refs
+      ? `出图 ${c.out} + 参考图 ${c.refUnit}×${c.refs} = ${per.toFixed(2)}`
+      : per != null
+        ? `${per}`
+        : '';
+  $('imgRunHint').textContent =
+    per == null
+      ? '费用以官网为准'
+      : imgCur.count > 1
+        ? `${breakdown} × ${imgCur.count} ≈ ${total.toFixed(2)} 元`
+        : `${breakdown} 元/张`;
+
+  if (currentView === 'image') {
+    $('cost').textContent = total != null ? '¥ ' + total.toFixed(2) : '—';
+    $('costLine').textContent =
+      per == null
+        ? `${m.label} · 费用以官网为准`
+        : c.refUnit && c.refs
+          ? `${m.label} · ${imgCur.count} 张 · 出图 ${c.out} + 参考图 ${c.refCost.toFixed(2)}`
+          : `${m.label} · ${imgCur.count} 张 · ${per}/张`;
+    $('spark').style.width = Math.min(100, (imgCur.count / 4) * 100) + '%';
+  }
+}
+
 function renderImageForm() {
   const m = imgModelOf(imgCur.model);
   const isCustom = imgCur.model === IMG_CUSTOM;
@@ -2552,25 +2600,15 @@ function renderImageForm() {
   );
 
   const hasPrice = m.pricePerImage !== null && m.pricePerImage !== undefined;
+  const tierHint = m.priceTiers ? '（按像素分档）' : '';
+  const refHint = m.pricePerRef ? ` + 参考图 ${m.pricePerRef}元/张` : '';
   $('imgModelHint').textContent = !hasPrice
     ? '自定义 Model ID · 费用以官网为准'
     : m.group
-      ? `${m.pricePerImage} 元/张 · 支持组图`
-      : `${m.pricePerImage} 元/张 · 不支持组图`;
+      ? `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 支持组图`
+      : `${m.pricePerImage}${m.priceTiers ? '起' : ''} 元/张${tierHint}${refHint} · 不支持组图`;
   $('imgSizeHint').textContent = `${(m.sizes || []).join(' / ')} → ${imgPreviewPx(imgCur.size, imgCur.ratio)}`;
   $('imgCountHint').textContent = m.group ? '要几张就发几次请求，按实际张数计费' : '该模型只能出单张';
-  const per = m.pricePerImage;
-  $('imgRunHint').textContent = per == null
-    ? '费用以官网为准'
-    : imgCur.count > 1
-      ? `${per} × ${imgCur.count} ≈ ${(per * imgCur.count).toFixed(2)} 元`
-      : `${per} 元/张`;
-
-  if (currentView === 'image') {
-    $('cost').textContent = per ? '¥ ' + (per * imgCur.count).toFixed(2) : '—';
-    $('costLine').textContent = `${m.label} · ${imgCur.count} 张 · ${per}/张`;
-    $('spark').style.width = Math.min(100, (imgCur.count / 4) * 100) + '%';
-  }
   renderImgRefs();
 }
 
@@ -2578,6 +2616,7 @@ function renderImgRefs() {
   const box = $('imgThumbs');
   const max = imgModelOf(imgCur.model).maxRefs || 14;
   $('imgRefCount').textContent = `${imgRefs.length} / ${max}`;
+  updateImgCostUI();
   if (!imgRefs.length) {
     box.innerHTML = '<span class="k" style="font-size:11.5px;grid-column:1/-1">还没有参考图（可选）</span>';
     return;
@@ -2886,7 +2925,7 @@ function renderImgCompare() {
       (m) =>
         `<label class="tg"><input type="checkbox" class="cmpchk" value="${m.key}" ${
           m.key === imgCur.model ? 'checked' : ''
-        } /> ${escapeHtml(m.label.replace('Doubao-Seedream-', ''))} · ${m.pricePerImage}元${
+        } /> ${escapeHtml(m.label.replace('Doubao-Seedream-', ''))} · ${(imgUnitCostDetail(m, imgCur.size, imgCur.ratio, imgRefs.length).unit ?? m.pricePerImage)}元${
           dead.has(m.key) ? '<span style="color:var(--err)"> · 未开通</span>' : ''
         }</label>`,
     )
@@ -2912,7 +2951,7 @@ async function runImgCompare(keys) {
   const prompt = mentions.prompt;
   const resolvedRefs = [...new Set([...imgRefs, ...mentions.images])];
   if (!prompt && !resolvedRefs.length) return imgLog('至少要有提示词，或加一张参考图', 'err');
-  const est = keys.reduce((s, k) => s + (imgModelOf(k).pricePerImage || 0), 0);
+  const est = keys.reduce((s, k) => s + (imgUnitCostDetail(imgModelOf(k), imgCur.size, imgCur.ratio, resolvedRefs.length).unit || 0), 0);
   const budget = Number($('imgBudget').value);
   if (!Number.isFinite(budget) || budget <= 0) return imgLog('请填写有效的消费上限', 'err');
   if (est > budget) return imgLog(`对比预计 ¥${est.toFixed(2)}，超过消费上限 ¥${budget.toFixed(2)}，已阻止提交`, 'err');
@@ -2971,7 +3010,7 @@ async function runImgCompare(keys) {
   renderImgCompareResults(res);
   for (const g of res.groups || []) for (const f of g.files || []) {
     saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: g.modelKey || g.model, prompt,
-      params: { size: f.size || imgCur.size, ratio: imgCur.ratio }, cost: imgModelOf(g.modelKey)?.pricePerImage ?? null,
+      params: { size: f.size || imgCur.size, ratio: imgCur.ratio }, cost: g.cost ?? imgUnitCostDetail(imgModelOf(g.modelKey), f.size || imgCur.size, imgCur.ratio, resolvedRefs.length).unit ?? null,
       upstreamIds: mentions.usedIds, source: { kind: 'generation', comparison: true } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
   }
   pushImgHist({
@@ -3172,7 +3211,8 @@ $('imgRun').onclick = async () => {
     return;
   }
   const m = imgModelOf(imgCur.model);
-  const estimatedCost = (m.pricePerImage || 0) * imgCur.count;
+  const unitEst = imgUnitCostDetail(m, imgCur.size, imgCur.ratio, resolvedRefs.length).unit || 0;
+  const estimatedCost = Math.round(unitEst * imgCur.count * 100) / 100;
   const budget = Number($('imgBudget').value);
   if (imgCur.count > 1 && (!Number.isFinite(budget) || budget <= 0 || estimatedCost > budget)) {
     imgLog(`连发预计 ¥${estimatedCost.toFixed(2)}，超过或无法确认消费上限 ¥${Number.isFinite(budget) ? budget.toFixed(2) : '—'}，已阻止提交`, 'err');
@@ -3262,7 +3302,7 @@ $('imgRun').onclick = async () => {
   renderImgResults(res);
   for (const f of res.files || []) {
     saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: modelArg, prompt,
-      params: { size: f.size || res.size, ratio: imgCur.ratio }, cost: m.pricePerImage ?? null,
+      params: { size: f.size || res.size, ratio: imgCur.ratio }, cost: res.got && res.cost != null ? Math.round((Number(res.cost) / res.got) * 100) / 100 : (imgUnitCostDetail(m, f.size || res.size || imgCur.size, imgCur.ratio, resolvedRefs.length).unit ?? null),
       upstreamIds: mentions.usedIds, source: { kind: 'generation' } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
   }
   pushImgHist({

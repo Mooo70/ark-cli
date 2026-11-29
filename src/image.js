@@ -207,7 +207,7 @@ export async function runImage({ apiKey, opts, outDir, timeoutMs, roundNo, tag }
     requested: opts.count,
     got: files.length,
     files,
-    cost: estimateImageCost(opts.model, files.length),
+    cost: estimateImageCost(opts.model, files.length, { size: payload.size, refCount: opts.refs?.length || 0 }),
     elapsedMs: Date.now() - started,
     usage: res.usage || null,
   };
@@ -238,15 +238,16 @@ export async function runImageBatch({ apiKey, opts, outDir, timeoutMs, onRound }
 
   if (!files.length) fail(`全部 ${opts.count} 次都失败了：${errors.join('；')}`, 1);
 
+  const size = buildImagePayload({ ...opts, count: 1 }).size;
   return {
     mode: 'batch',
     model: opts.model.label,
     modelId: opts.modelId,
-    size: buildImagePayload({ ...opts, count: 1 }).size,
+    size,
     requested: opts.count,
     got: files.length,
     files,
-    cost: estimateImageCost(opts.model, files.length),
+    cost: estimateImageCost(opts.model, files.length, { size, refCount: opts.refs?.length || 0 }),
     elapsedMs: Date.now() - started,
     usage: tokens ? { total_tokens: tokens } : null,
     errors,
@@ -268,7 +269,7 @@ export async function runImageCompare({ apiKey, opts, modelKeys, outDir, timeout
         const model = resolveImageModel(key);
         const r = await runImage({
           apiKey,
-          opts: { ...opts, model, count: 1 },
+          opts: { ...opts, model, modelId: model.id, count: 1 },
           outDir,
           timeoutMs,
           tag: key,
