@@ -1,15 +1,26 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_FILE, CONFIG_DIR, readConfig, resolveApiKey, writeConfig } from './config.js';
+import { CONFIG_FILE, CONFIG_DIR, maskSecret, providerStatuses, readConfig, resolveApiKey, resolveProviderCredentials, writeConfig } from './config.js';
 import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost, unitImagePrice } from './models.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, waitTask, slugify, stamp, videoExtOf } from './ark.js';
+import { buildMinimaxContextIrPayload, buildProviderVideoPayload, createProviderVideoTask, downloadProviderVideo, signKlingJwt, waitProviderVideoTask } from './adapters.js';
 import { buildImagePayload, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAccessKey } from './account.js';
 import { canonicalQuery, signedRequest, toXDate } from './sign.js';
 import { PRESET_ORDER, resolvePreset } from './presets.js';
 import { buildOptimizeRequest, buildVideoContext, optimizePrompt, parseOptimizeOutput, resolveLlmTarget } from './prompt.js';
 import { DEFAULT_PROVIDER, providerList, resolveProvider } from './providers.js';
-import { createProject, listAssets, listProjects, upsertAsset } from './workspace.js';
+import {
+  createProject,
+  findLocalVideoByTaskId,
+  isCloudUrlExpired,
+  listAssets,
+  listProjects,
+  recordLocalVideo,
+  scanLocalVideos,
+  upsertAsset,
+  upsertVideoAssetByTaskId,
+} from './workspace.js';
 
 const HELP = `ark — 火山方舟生视频 CLI（Seedance 系列）
 
@@ -185,9 +196,15 @@ export function normalizeVideoOptions(flags) {
   const profile = (preset && preset.preset) || {};
 
   const model = resolveModel(pick(flags, 'model', 'm'));
+  const providerKey = model.provider || DEFAULT_PROVIDER;
   const prompt = (pick(flags, 'prompt') || '').toString() || (preset ? preset.text : '');
-  const resolution = pick(flags, 'resolution', 'R') || (model.resolutions ? '720p' : undefined);
-  const ratio = pick(flags, 'ratio') || profile.ratio || 'adaptive';
+  const defaultRes = model.resolutions
+    ? (model.resolutions.includes('720p') ? '720p' : model.resolutions[0])
+    : undefined;
+  const resolution = pick(flags, 'resolution', 'R') || defaultRes;
+  const supportsAdaptive = !model.ratios || model.ratios.includes('adaptive');
+  const defaultRatio = supportsAdaptive ? 'adaptive' : (model.ratios[0] || '16:9');
+  const ratio = pick(flags, 'ratio') || profile.ratio || defaultRatio;
   const rawDuration = pick(flags, 'duration', 'd');
   const duration =
     rawDuration === undefined
@@ -229,12 +246,15 @@ export function normalizeVideoOptions(flags) {
     priority = n;
   }
 
-  // 用样片任务 ID 出正式片：只传 model + draft_task，其余参数由平台复用
+  // 用样片任务 ID 出正式片：只传 model + draft_task + resolution(1080p/4k) + 可选可重设项，其余自动复用参数严禁传入
   if (draftFrom) {
-    // 复用清单里唯独没有 resolution：不传就落回模型默认值（720p），必须显式带上
+    if (!model.draft) {
+      fail(`样片升清仅支持带 draft 能力的模型（当前仅 Seedance 2.5），${model.label} 不支持`);
+    }
     const explicitRes = pick(flags, 'resolution', 'R');
-    if (explicitRes && model.resolutions && !model.resolutions.includes(explicitRes)) {
-      fail(`模型 ${model.label} 支持的分辨率：${model.resolutions.join(' / ')}，收到 ${explicitRes}`);
+    const allowedDraftFinalRes = ['1080p', '4k'].filter((r) => !model.resolutions || model.resolutions.includes(r));
+    if (!explicitRes || !allowedDraftFinalRes.includes(explicitRes)) {
+      fail(`基于样片（--draft-from）生成正式片时，必须显式指定分辨率为 ${allowedDraftFinalRes.join(' 或 ')}（官方不支持 480p / 720p），收到 ${explicitRes || '空'}`);
     }
     return {
       model,
@@ -252,11 +272,11 @@ export function normalizeVideoOptions(flags) {
       taskType: 'auto',
       seed: undefined,
       generateAudio: undefined,
-      watermark: undefined,
+      watermark: flags.watermark ? true : undefined,
       draft: false,
       cameraFixed: undefined,
       returnLastFrame,
-      outputFormat: undefined,
+      outputFormat,
       callbackUrl,
       executionExpiresAfter,
       priority,
@@ -285,20 +305,26 @@ export function normalizeVideoOptions(flags) {
   if (taskType === 'edit' || taskType === 'extend') {
     if (ratio !== 'adaptive') fail(`${taskType} 任务要求 --ratio 必须为 adaptive`);
   }
-  if (firstFrame && ratio !== 'adaptive') {
+  if (firstFrame && supportsAdaptive && ratio !== 'adaptive') {
     fail('首帧/首尾帧任务要求 --ratio 必须为 adaptive（输出比例自动跟随首帧图片）');
   }
-  if (!prompt.trim() && !firstFrame && refImages.length === 0 && refVideos.length === 0 && refAudios.length === 0) {
+  if (firstFrame && lastFrame && model.duration?.firstLastMax && duration !== -1 && duration > model.duration.firstLastMax) {
+    fail(`${model.label} 首尾帧插值时长上限为 ${model.duration.firstLastMax}s，收到 ${duration}s`);
+  }
+  const isKlingSpecialTask = providerKey === 'kling'
+    && ['extend', 'lip-sync'].includes(String(pick(flags, 'klingTaskType') || '').trim().toLowerCase());
+  const isMinimaxRegen = providerKey === 'minimax' && Boolean(pick(flags, 'minimaxRegenFrom'));
+  if (!isKlingSpecialTask && !isMinimaxRegen && !prompt.trim() && !firstFrame && refImages.length === 0 && refVideos.length === 0 && refAudios.length === 0) {
     fail('至少要给一句提示词，或一张首帧/参考图，或一段参考视频/音频');
   }
   if (model.limits) {
-    if (model.limits.images && refImages.length > model.limits.images) {
+    if (model.limits.images !== undefined && refImages.length > model.limits.images) {
       fail(`${model.label} 最多支持 ${model.limits.images} 张参考图，收到 ${refImages.length} 张`);
     }
-    if (model.limits.videos && refVideos.length > model.limits.videos) {
+    if (model.limits.videos !== undefined && refVideos.length > model.limits.videos) {
       fail(`${model.label} 最多支持 ${model.limits.videos} 个参考视频，收到 ${refVideos.length} 个`);
     }
-    if (model.limits.audios && refAudios.length > model.limits.audios) {
+    if (model.limits.audios !== undefined && refAudios.length > model.limits.audios) {
       fail(`${model.label} 最多支持 ${model.limits.audios} 段参考音频，收到 ${refAudios.length} 段`);
     }
   }
@@ -322,6 +348,7 @@ export function normalizeVideoOptions(flags) {
 
   return {
     model,
+    provider: providerKey,
     modelId: model.id,
     prompt,
     resolution: draft ? '480p' : resolution,
@@ -438,7 +465,7 @@ async function cmdConfig(flags, positional) {
   const [, action, key, value] = positional;
   if (!action || action === 'show') {
     const cfg = readConfig();
-    const masked = cfg.apiKey ? cfg.apiKey.slice(0, 6) + '…' + cfg.apiKey.slice(-4) : null;
+    const masked = maskSecret(cfg.apiKey);
     const maskAk = cfg.accessKey ? String(cfg.accessKey).slice(0, 8) + '…' : null;
     console.log(`配置文件  ${CONFIG_FILE}`);
     console.log(`apiKey    ${masked || '（未设置）'}`);
@@ -447,32 +474,51 @@ async function cmdConfig(flags, positional) {
     if (process.env.ARK_API_KEY) console.log('环境变量  ARK_API_KEY 已设置（优先生效）');
     if (process.env.VOLC_ACCESS_KEY) console.log('环境变量  VOLC_ACCESS_KEY 已设置（优先于配置文件）');
     console.log(`baseUrl   ${BASE_URL}`);
+    console.log(`httpProxy ${cfg.httpProxy || '（未设置）'}`);
+    console.log('\n多厂商密钥状态：');
+    for (const st of providerStatuses(cfg)) {
+      if (st.key === 'volcengine') continue;
+      const hint = st.configured
+        ? Object.values(st.fields).map((f) => f.hint).filter(Boolean).join(' / ')
+        : '（未设置）';
+      console.log(`  ${st.label.padEnd(14)} ${hint}`);
+    }
     return;
   }
   if (action === 'set') {
-    if (key === 'api-key' || key === 'apikey') {
-      if (!value) fail('用法：ark config set api-key <KEY>');
-      const cfg = readConfig();
-      cfg.apiKey = value.trim();
-      cfg.updatedAt = new Date().toISOString();
-      const file = writeConfig(cfg);
-      console.log(`已写入  ${file}`);
-      console.log(`Key     ${value.trim().slice(0, 6)}…${value.trim().slice(-4)}`);
-      return;
+    const keyMap = {
+      'api-key': 'apiKey',
+      apikey: 'apiKey',
+      'access-key': 'accessKey',
+      ak: 'accessKey',
+      'secret-key': 'secretKey',
+      sk: 'secretKey',
+      'dashscope-key': 'dashscopeApiKey',
+      'dashscope-workspace': 'dashscopeWorkspaceId',
+      'dashscope-region': 'dashscopeRegion',
+      'kling-key': 'klingApiKey',
+      'kling-ak': 'klingAccessKey',
+      'kling-sk': 'klingSecretKey',
+      'minimax-key': 'minimaxApiKey',
+      'runway-key': 'runwayApiKey',
+      proxy: 'httpProxy',
+      'http-proxy': 'httpProxy',
+    };
+    const field = keyMap[key];
+    if (!field) {
+      fail('支持的配置项：api-key | access-key | secret-key | dashscope-key | kling-key | kling-ak | kling-sk | minimax-key | runway-key | proxy');
     }
-    if (['access-key', 'ak', 'secret-key', 'sk'].includes(key)) {
-      if (!value) fail(`用法：ark config set ${key} <值>`);
-      const cfg = readConfig();
-      if (key === 'access-key' || key === 'ak') cfg.accessKey = value.trim();
-      else cfg.secretKey = value.trim();
-      cfg.updatedAt = new Date().toISOString();
-      const file = writeConfig(cfg);
-      console.log(`已写入  ${file}`);
-      console.log(`字段    ${key === 'ak' ? 'access-key' : key === 'sk' ? 'secret-key' : key}`);
-      if (cfg.accessKey && cfg.secretKey) console.log('下一步  ark account');
-      return;
+    if (!value) fail(`用法：ark config set ${key} <值>`);
+    const cfg = readConfig();
+    cfg[field] = value.trim();
+    cfg.updatedAt = new Date().toISOString();
+    const file = writeConfig(cfg);
+    console.log(`已写入  ${file}`);
+    console.log(`字段    ${field} (${field === 'httpProxy' ? cfg[field] : maskSecret(cfg[field])})`);
+    if (cfg.accessKey && cfg.secretKey && (field === 'accessKey' || field === 'secretKey')) {
+      console.log('下一步  ark account');
     }
-    fail('支持的配置项：api-key | access-key | secret-key');
+    return;
   }
   fail(`未知配置命令：${action}`);
 }
@@ -489,9 +535,50 @@ function printEstimate(opts) {
 }
 
 async function runVideo(opts, flags) {
+  const providerKey = opts.provider || opts.model?.provider || DEFAULT_PROVIDER;
+  const json = Boolean(flags.json);
+
+  // 非火山方舟厂商：走统一多厂商适配器
+  if (providerKey !== 'volcengine') {
+    const built = buildProviderVideoPayload(providerKey, opts);
+    if (flags['dry-run']) {
+      console.log(JSON.stringify({ provider: providerKey, url: built.endpoint, body: built.payload }, null, 2));
+      return;
+    }
+    const { provider, values: credentials } = resolveProviderCredentials(providerKey);
+    if (!json) {
+      console.log(`厂商      ${provider.label}（${provider.key}）`);
+      console.log(`模型      ${opts.model.label}（${opts.modelId}）`);
+      console.log(`参数      ${opts.resolution} · ${opts.ratio} · ${opts.duration}s`);
+      printEstimate(opts);
+    }
+    const created = await createProviderVideoTask(providerKey, { opts, credentials });
+    if (json) process.stderr.write(`task ${created.id}\n`);
+    else console.log(`任务      ${created.id}  已提交，开始轮询…`);
+    const task = await waitProviderVideoTask(providerKey, {
+      id: created.id,
+      meta: created.meta,
+      credentials,
+      timeoutMs: (Number(pick(flags, 'timeout')) || 1200) * 1000,
+      onTick: (t, elapsed) => {
+        if (json) return;
+        process.stdout.write(`\r状态      ${t.status}  ${Math.round(elapsed / 1000)}s   `);
+      },
+    });
+    if (!json) process.stdout.write('\n');
+    if (task.status !== 'succeeded' || !task.videoUrl) {
+      fail(`任务未成功：${task.error || task.status}`);
+    }
+    const outDir = path.resolve(pick(flags, 'out', 'o') || './output');
+    const filename = `${slugify(opts.model.key, 24)}-${opts.resolution}-${opts.duration}s-${stamp()}.mp4`;
+    const saved = await downloadProviderVideo(task.videoUrl, outDir, filename, task.downloadHeaders || {});
+    if (json) console.log(JSON.stringify({ ok: true, provider: providerKey, id: created.id, file: saved }, null, 2));
+    else console.log(`已落盘    ${saved}`);
+    return;
+  }
+
   const content = opts.draftFrom ? buildDraftContent(opts.draftFrom) : buildContent(opts);
   const payload = buildPayload({ ...opts, content });
-  const json = Boolean(flags.json);
 
   if (flags['dry-run']) {
     console.log(JSON.stringify({ url: `${BASE_URL}/contents/generations/tasks`, body: payload }, null, 2));
@@ -559,17 +646,45 @@ async function runVideo(opts, flags) {
   const saved = await download(url, outDir, filename);
 
   const tokens = task.usage?.completion_tokens ?? task.usage?.total_tokens;
+  let lastFrameRelPath = null;
+  if (task.content?.last_frame_url) {
+    const lfExt = lastFrameExtOf(task.content.last_frame_url);
+    const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
+    try {
+      await download(task.content.last_frame_url, outDir, lfName);
+      lastFrameRelPath = lfName;
+    } catch {
+      /* 尾帧下载失败不影响主产物 */
+    }
+  }
+  try {
+    const cliCost = estimateCost(opts.model, task.resolution || opts.resolution, task.duration || opts.duration);
+    recordLocalVideo(outDir, {
+      taskId: id,
+      relPath: filename,
+      model: opts.model || task.model || null,
+      resolution: task.resolution || opts.resolution || null,
+      ratio: task.ratio || opts.ratio || null,
+      duration: task.duration ?? opts.duration ?? null,
+      fps: task.framespersecond ?? null,
+      draft: Boolean(task.draft),
+      prompt: opts.prompt || '',
+      tokens: tokens ?? null,
+      cost: cliCost ?? null,
+      lastFrameRelPath,
+      source: 'cli',
+    });
+  } catch {
+    /* 索引写入异常不影响 CLI 正常返回 */
+  }
   if (json) {
     console.log(JSON.stringify({ id, status: task.status, file: saved, url, usage: task.usage || null, resolution: task.resolution, ratio: task.ratio, duration: task.duration }, null, 2));
     return;
   }
   console.log(`完成      ${saved}`);
   console.log(`规格      ${task.resolution || opts.resolution} · ${task.ratio || opts.ratio} · ${task.duration || opts.duration}s · ${task.framespersecond || '?'}fps`);
-  if (task.content?.last_frame_url) {
-    const lfExt = lastFrameExtOf(task.content.last_frame_url);
-    const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
-    const lf = await download(task.content.last_frame_url, outDir, lfName);
-    console.log(`尾帧      ${lf}`);
+  if (lastFrameRelPath) {
+    console.log(`尾帧      ${path.join(outDir, lastFrameRelPath)}`);
   }
   if (task.draft) console.log(`样片      这是 480p 样片，满意后出正式片：ark video --draft-from ${id}`);
   if (tokens) {
@@ -1256,18 +1371,30 @@ async function selftest() {
     assert(threw, '未知预设想报错但没报');
   });
 
-  check('样片：draft 强制 480p，正式片必须显式带分辨率', () => {
-    const a = normalizeVideoOptions({ prompt: 'x', draft: true, duration: 5, resolution: '1080p' });
+  check('样片：draft 强制 480p，正式片仅放行 1080p/4k 且不带 generate_audio', () => {
+    const a = normalizeVideoOptions({ prompt: 'x', draft: true, duration: 5, resolution: '720p' });
     assert(a.resolution === '480p', '样片应强制 480p，收到 ' + a.resolution);
     assert(a.draft === true, 'draft 未透传到请求体');
-    const b = normalizeVideoOptions({ 'draft-from': 'cgt-1', resolution: '1080p' });
+    const b = normalizeVideoOptions({ 'draft-from': 'cgt-1', resolution: '1080p', 'output-format': 'mov', watermark: true });
     assert(b.resolution === '1080p', '正式片未显式带分辨率');
     assert(b.draft === false && b.draftFrom === 'cgt-1', '正式片不该再带 draft');
-    const c = normalizeVideoOptions({ 'draft-from': 'cgt-1' });
-    assert(c.resolution === undefined, '未指定时应交给平台默认值');
-    let threw = false;
-    try { normalizeVideoOptions({ prompt: 'x', model: 'seedance-2.0', draft: true }); } catch { threw = true; }
-    assert(threw, '不支持 draft 的模型应被拦截');
+    assert(b.generateAudio === undefined, '正式片禁止带 generate_audio');
+    assert(b.outputFormat === 'mov' && b.watermark === true, '正式片应允许重设 output_format / watermark');
+    const b4k = normalizeVideoOptions({ 'draft-from': 'cgt-1', resolution: '4k' });
+    assert(b4k.resolution === '4k', '正式片应支持 4k');
+    const finalPayload = buildPayload({ ...b, content: buildDraftContent(b.draftFrom) });
+    assert(!('generate_audio' in finalPayload), '正式片请求体不得包含 generate_audio');
+    let rejected = 0;
+    for (const bad of [
+      { 'draft-from': 'cgt-1' },
+      { 'draft-from': 'cgt-1', resolution: '720p' },
+      { 'draft-from': 'cgt-1', resolution: '480p' },
+      { 'draft-from': 'cgt-1', model: 'seedance-2.5-flash', resolution: '1080p' },
+      { prompt: 'x', model: 'seedance-2.0', draft: true },
+    ]) {
+      try { normalizeVideoOptions(bad); } catch { rejected++; }
+    }
+    assert(rejected === 5, `样片非法参数应全部拦截（5 项），实际拦截 ${rejected} 项`);
   });
 
   check('对话模型别名与默认 ID', () => {
@@ -1311,6 +1438,235 @@ async function selftest() {
     assert(!/"prompt"\s*:/.test(c.prompt), 'prompt 里残留 JSON 结构');
     assert(c.prompt.includes('0-5 秒'), '多行提示词内容丢失');
     assert(c.analysis === '问题一；问题二' && c.notes === '改动一', '数组形式的 analysis/notes 没合并');
+  });
+
+  check('永久成片库：全目录扫描、子目录挪动自愈与恢复副本去重', () => {
+    const tmpOut = path.join(CONFIG_DIR, '_selftest_videos');
+    const tmpProj = path.join(CONFIG_DIR, '_selftest_videos_proj');
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+    fs.mkdirSync(path.join(tmpOut, '子目录'), { recursive: true });
+    fs.mkdirSync(tmpProj, { recursive: true });
+    const f1 = path.join(tmpOut, '测试成片-20261129.mp4');
+    const fDup = path.join(tmpOut, '恢复任务-cgt-20261129221652-abc12.mp4');
+    const fSub = path.join(tmpOut, '子目录', '历史夜景.mov');
+    fs.writeFileSync(f1, Buffer.from('0000002066747970', 'hex'));
+    fs.writeFileSync(fDup, Buffer.from('0000002066747970', 'hex'));
+    fs.writeFileSync(fSub, Buffer.from('00000020667479706d6f', 'hex'));
+    recordLocalVideo(tmpOut, {
+      taskId: 'cgt-20261129221652-abc12',
+      relPath: '测试成片-20261129.mp4',
+      resolution: '720p',
+      ratio: '9:16',
+      duration: 8,
+    });
+    const list1 = scanLocalVideos(tmpOut, tmpProj);
+    assert(list1.length === 2, `恢复副本应折叠去重，期望 2 条，实得 ${list1.length}`);
+    const hit = findLocalVideoByTaskId(tmpOut, tmpProj, 'cgt-20261129221652-abc12');
+    assert(hit && hit.relPath === '测试成片-20261129.mp4' && hit.resolution === '720p', '按 taskId 优先命中正式文件失败');
+    // 模拟用户手动把文件挪进子目录，校验路径自愈与元数据保留
+    fs.renameSync(f1, path.join(tmpOut, '子目录', '测试成片-20261129.mp4'));
+    const hitMoved = findLocalVideoByTaskId(tmpOut, tmpProj, 'cgt-20261129221652-abc12');
+    assert(hitMoved && hitMoved.relPath === '子目录/测试成片-20261129.mp4' && hitMoved.resolution === '720p', '挪入子目录后未能自愈路径');
+    fs.rmSync(tmpOut, { recursive: true, force: true });
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  });
+
+  check('永久成片库：项目视频资产按 taskId 幂等去重', () => {
+    const tmpProj = path.join(CONFIG_DIR, '_selftest_video_dedup');
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+    fs.mkdirSync(tmpProj, { recursive: true });
+    const a1 = upsertVideoAssetByTaskId(tmpProj, 'default', {
+      name: 'clip.mp4',
+      url: '/api/file/clip.mp4',
+      prompt: '一只猫',
+      params: { resolution: '480p', duration: 5 },
+      source: { kind: 'generation', taskId: 'cgt-20261130000001-t0001' },
+    });
+    const a2 = upsertVideoAssetByTaskId(tmpProj, 'default', {
+      name: 'clip.mp4',
+      url: '/api/file/clip.mp4',
+      prompt: '',
+      params: { ratio: '9:16' },
+      source: { kind: 'generation', taskId: 'cgt-20261130000001-t0001' },
+    });
+    const all = listAssets(tmpProj, 'default', { type: 'video' });
+    assert(all.length === 1 && a1.id === a2.id, `同 taskId 不应重复写入，实得 ${all.length} 条`);
+    assert(all[0].prompt === '一只猫' && all[0].params.resolution === '480p' && all[0].params.ratio === '9:16', '幂等更新应保留并合并字段');
+    fs.rmSync(tmpProj, { recursive: true, force: true });
+  });
+
+  check('云端视频链接 24h 过期判定（X-Tos-Date + X-Tos-Expires）', () => {
+    const nowMs = Date.UTC(2026, 10, 30, 12, 0, 0);
+    const fresh = { content: { video_url: 'https://example.com/a.mp4?X-Tos-Date=20261130T000000Z&X-Tos-Expires=86400' } };
+    const stale = { content: { video_url: 'https://example.com/a.mp4?X-Tos-Date=20261128T000000Z&X-Tos-Expires=86400' } };
+    assert(isCloudUrlExpired(fresh, nowMs) === false, '24h 内链接误判为过期');
+    assert(isCloudUrlExpired(stale, nowMs) === true, '超 24h 链接未判为过期');
+    assert(isCloudUrlExpired({}, nowMs) === true, '空链接应判为过期');
+  });
+
+  check('多厂商注册与主流视频模型别名解析（HappyWan / Wan / Kling / MiniMax / Runway）', () => {
+    const keys = providerList().map((p) => p.key);
+    for (const k of ['volcengine', 'dashscope', 'kling', 'minimax', 'runway']) {
+      assert(keys.includes(k), `缺少厂商 ${k}`);
+    }
+    assert(!keys.includes('google'), 'google 厂商应已移除');
+    assert(resolveModel('happywan').id === 'happywan' && resolveModel('happywan').provider === 'dashscope', 'happywan 别名解析错误');
+    assert(resolveModel('wan3').id === 'wan3.0-video' && resolveModel('wan3').provider === 'dashscope', 'wan3 别名解析错误');
+    assert(resolveModel('kling').provider === 'kling', 'kling 别名解析错误');
+    assert(resolveModel('hailuo').provider === 'minimax', 'hailuo 别名解析错误');
+    assert(resolveModel('runway').provider === 'runway', 'runway 别名解析错误');
+  });
+
+  check('多厂商离线组包与参数边界校验（HappyWan 45s / Kling JWT / MiniMax / Runway）', () => {
+    const hwOpts = normalizeVideoOptions({ model: 'happywan-1.0', prompt: '45秒长镜头', resolution: '1080p', ratio: '16:9', duration: 45 });
+    const hwBuilt = buildProviderVideoPayload('dashscope', { ...hwOpts, credentials: { dashscopeWorkspaceId: 'llm-test123' } });
+    assert(hwBuilt.payload.model === 'happywan' && hwBuilt.payload.parameters.duration === 45 && hwBuilt.payload.parameters.ratio === '16:9', 'HappyWan 45s 组包错误');
+    assert(hwBuilt.endpoint.includes('llm-test123.cn-beijing.maas.aliyuncs.com'), 'HappyWan 专属域名错误');
+
+    const w26Built = buildProviderVideoPayload('dashscope', {
+      ...normalizeVideoOptions({ model: 'wan-2.6', prompt: '咖啡特写', resolution: '720p', ratio: '9:16', duration: 15 }),
+      negativePrompt: '模糊，水印',
+      shotType: 'multi',
+    });
+    assert(
+      w26Built.payload.model === 'wan2.6-t2v' &&
+        w26Built.payload.parameters.size === '720*1280' &&
+        w26Built.payload.parameters.shot_type === 'multi' &&
+        w26Built.payload.parameters.prompt_extend === true &&
+        w26Built.payload.input.negative_prompt === '模糊，水印',
+      'Wan 2.6 多镜头与负向提示词组包错误',
+    );
+
+    const hwPrime4k = buildProviderVideoPayload('dashscope', {
+      ...normalizeVideoOptions({ model: 'happywan-prime', prompt: '4K 长镜头', resolution: '4k', ratio: '16:9', duration: 30 }),
+      credentials: { dashscopeWorkspaceId: 'llm-test123' },
+    });
+    assert(hwPrime4k.payload.parameters.resolution === '4K' && hwPrime4k.payload.input.negative_prompt === undefined, 'HappyWan Prime 4K 组包错误');
+
+    const klBuilt = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-4.0', prompt: '奔跑', ratio: '21:9', duration: 20 }),
+    });
+    assert(
+      klBuilt.endpoint.endsWith('/text-to-video/kling-4.0')
+      && klBuilt.payload.settings?.aspect_ratio === '21:9'
+      && klBuilt.payload.settings?.duration === 20
+      && klBuilt.kind === 'kling-v2-task',
+      'Kling 4.0 新一代文生视频组包错误',
+    );
+
+    const kl4Omni = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-4.0', prompt: '参考视频动作', video: ['https://example.com/src.mp4'], duration: 5 }),
+      klingVideoReferType: 'feature',
+    });
+    assert(
+      kl4Omni.endpoint.endsWith('/omni-video/kling-4.0')
+      && kl4Omni.payload.contents?.some((x) => x.type === 'feature_video'),
+      'Kling 4.0 全能参考组包错误',
+    );
+
+    const kl3Built = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-3.0', prompt: '奔跑', duration: 5 }),
+      klingMode: 'pro',
+      cfgScale: 0.7,
+      negativePrompt: '模糊',
+    });
+    assert(
+      kl3Built.endpoint.endsWith('/v1/videos/text2video')
+      && kl3Built.payload.mode === 'pro'
+      && kl3Built.payload.cfg_scale === 0.7
+      && kl3Built.payload.negative_prompt === '模糊',
+      'Kling 3.0 专属参数组包错误',
+    );
+
+    const klExt = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-3.0', prompt: '继续向前走' }),
+      klingTaskType: 'extend',
+      klingVideoId: 'vid_123456',
+    });
+    assert(klExt.endpoint.endsWith('/v1/videos/video-extend') && klExt.payload.video_id === 'vid_123456', 'Kling 视频续拍组包错误');
+
+    const klLip = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-3.0', prompt: '', klingTaskType: 'lip-sync' }),
+      klingTaskType: 'lip-sync',
+      klingVideoId: 'vid_123456',
+      klingLipSyncMode: 'audio2video',
+      klingLipSyncAudio: 'https://example.com/voice.mp3',
+    });
+    assert(klLip.endpoint.endsWith('/v1/videos/lip-sync') && klLip.payload.input?.audio_url === 'https://example.com/voice.mp3', 'Kling 对口型组包错误');
+
+    const kl45 = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-4.5-preview', prompt: '45秒一镜到底长镜头', resolution: '480p', ratio: '21:9', duration: 45, draft: true }),
+      klingPrecisionMode: true,
+    });
+    assert(
+      kl45.endpoint.endsWith('/text-to-video/kling-4.5-preview')
+      && kl45.payload.settings?.duration === 45
+      && kl45.payload.settings?.resolution === '480p'
+      && kl45.payload.settings?.prompt_mode === 'precision',
+      'Kling 4.5 Preview 45s / Draft / Precision 组包错误',
+    );
+
+    const kl45Up = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-4.5-preview', prompt: '升清', 'draft-from': 'draft_out_999', resolution: '1080p' }),
+    });
+    assert(
+      kl45Up.endpoint.endsWith('/draft-to-video/kling-4.5-preview')
+      && kl45Up.payload.draft_id === 'draft_out_999'
+      && kl45Up.payload.settings?.resolution === '1080p',
+      'Kling 4.5 Preview 样片生正片组包错误',
+    );
+
+    const klOmni = buildProviderVideoPayload('kling', {
+      ...normalizeVideoOptions({ model: 'kling-omni', prompt: '把主角换成穿红衣的女孩', video: ['https://example.com/src.mp4'], duration: 5 }),
+      klingVideoReferType: 'base',
+      klingKeepOriginalSound: true,
+    });
+    assert(
+      klOmni.endpoint.endsWith('/v1/videos/omni-video')
+      && klOmni.payload.video_list?.[0]?.refer_type === 'base'
+      && klOmni.payload.video_list?.[0]?.keep_original_sound === 'yes',
+      'Kling Omni 参考视频组包错误',
+    );
+
+    const jwt = signKlingJwt('test-ak', 'test-sk', 1700000000);
+    assert(jwt.split('.').length === 3, 'Kling JWT 格式错误');
+
+    const mmBuilt = buildProviderVideoPayload('minimax', {
+      ...normalizeVideoOptions({ model: 'minimax-h3', prompt: 'hello', resolution: '2k', duration: 6 }),
+    });
+    assert(
+      mmBuilt.endpoint.endsWith('/v2/video_generation')
+      && mmBuilt.payload.model === 'MiniMax-H3'
+      && mmBuilt.payload.resolution === '2K'
+      && mmBuilt.payload.content?.[0]?.type === 'text',
+      'MiniMax H3 V2 组包错误',
+    );
+
+    const mmMaxBuilt = buildProviderVideoPayload('minimax', {
+      ...normalizeVideoOptions({ model: 'minimax-h3-max', prompt: 'hello', resolution: '768p', duration: 6 }),
+      minimaxExpansionMode: 'quality',
+    });
+    assert(mmMaxBuilt.payload.extra?.prompt_expansion_mode === 'quality', 'MiniMax H3 Max 扩展模式组包错误');
+
+    const mmV1Built = buildProviderVideoPayload('minimax', {
+      ...normalizeVideoOptions({ model: 'minimax-hailuo-2.3', prompt: 'hello', resolution: '768p', duration: 6 }),
+      promptOptimizer: true,
+      fastPretreatment: true,
+    });
+    assert(mmV1Built.endpoint.endsWith('/v1/video_generation') && mmV1Built.payload.model === 'MiniMax-Hailuo-2.3' && mmV1Built.payload.fast_pretreatment === true, 'MiniMax V1 组包错误');
+
+    const mmRegen = buildProviderVideoPayload('minimax', {
+      ...normalizeVideoOptions({ model: 'minimax-h3', prompt: '', resolution: '2k', duration: 6, minimaxRegenFrom: 'task_768p_001' }),
+      minimaxRegenFrom: 'task_768p_001',
+    });
+    assert(mmRegen.endpoint.endsWith('/v2/video_regeneration') && mmRegen.payload.source_task_id === 'task_768p_001', 'MiniMax H3 2K 升清组包错误');
+
+    const mmIr = buildMinimaxContextIrPayload({ prompt: '雨夜咖啡馆', duration: 6, ratio: 'adaptive' });
+    assert(mmIr.endpoint.endsWith('/v2/h3_context_ir') && mmIr.payload.ratio === '16:9' && mmIr.payload.content?.[0]?.text === '雨夜咖啡馆', 'MiniMax H3 Context-IR 组包错误');
+
+    const rwBuilt = buildProviderVideoPayload('runway', normalizeVideoOptions({ model: 'runway-gen4.5', prompt: 'cinematic', ratio: '9:16', duration: 5 }));
+    assert(rwBuilt.payload.ratio === '720:1280', 'Runway 比例映射错误');
   });
 
   let failed = 0;

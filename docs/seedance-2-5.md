@@ -186,13 +186,11 @@ tokens/s = 宽 × 高 × 帧率 / 1024        （480p 854×480、720p 1280×720�
 }
 ```
 
-- 场景结构、镜头调度等参数由平台**自动复用**；`seed` 等禁止再次传入
-- **复用清单**：`model`、`content.text`、`content.image_url`、`generate_audio`、`seed`、`ratio`、`duration`、`camera_fixed`
-- ⚠️ **`resolution` 不在复用清单里**：第二步不显式传 `resolution`，就按模型默认值出片（720p），
-  等于两步钱都花了却拿到 720p。本项目的 `--draft-from` 必须显式带 `-R`，网页端自动带当前选中档位。
-- ⚠️ 第一步 `draft: true` 固定只出 **480p**，同时传 `resolution: 1080p` 不会生效；本项目在
-  `normalizeVideoOptions` 与 `/api/video` 两处都归一成 480p。
-- 计费：两步**各自独立计费**，第一步按 480p 单价，第二步按目标分辨率单价。
+- 场景结构、镜头调度等参数由平台**自动复用**；**禁止传入** `content.text`、参考图片/视频/音频、`duration`、`ratio`、`generate_audio`、`omni_reference_task_type`、`seed`（即使值与 Draft 阶段一致也会触发报错）
+- **可重新指定参数**：`resolution`（**必传，仅支持 `1080p` 或 `4k`，传 `480p`/`720p` 会报错**）、`return_last_frame`、`output_format`、`watermark`、`execution_expires_after`、`priority`、`callback_url`、`safety_identifier`
+- ⚠️ 第一步 `draft: true` 固定只出 **480p**，设置其他分辨率会触发报错；本项目在 `normalizeVideoOptions` 与 `/api/video` 两处均归一成 `480p`。
+- ⚠️ 第二步 `--draft-from` 必须显式指定 `1080p` 或 `4k`（不传或传 `480p`/`720p` 均在本地拦截报错），网页端舞台下方提供独立的 `1080p / 4k` 目标档位切换。
+- 计费：两步**各自独立计费**，第一步按 480p 单价，第二步按目标分辨率（1080p / 4k）单价。
 - 样片任务 ID 有效期：2026-10-28 10:00 (UTC+8) 之后创建的有效 14 天，之前创建的 7 天
 
 ## 11. 任务管理接口

@@ -3,26 +3,35 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { CONFIG_FILE, readConfig, resolveApiKey, writeConfig } from './config.js';
+import { CONFIG_FILE, maskSecret, providerStatuses, readConfig, resolveApiKey, resolveProviderCredentials, writeConfig } from './config.js';
 import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, estimateCost } from './models.js';
 import { normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { probeVideo } from './probe.js';
 import { presetList } from './presets.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, slugify, stamp, videoExtOf, waitTask } from './ark.js';
+import { createProviderVideoTask, downloadProviderVideo, runMinimaxH3ContextIr, waitProviderVideoTask } from './adapters.js';
 import { normalizeVideoOptions } from './cli.js';
 import { buildVideoContext, optimizePrompt, resolveLlmTarget } from './prompt.js';
 import { BALANCE_THRESHOLD, buildAccountReport, resolveAccessKey } from './account.js';
-import { DEFAULT_PROVIDER, providerList, resolveProvider } from './providers.js';
+import { DEFAULT_PROVIDER, PROVIDERS, providerList, resolveProvider } from './providers.js';
 import {
   createProject,
   ensureDefaultProject,
+  findLocalVideoByTaskId,
+  inferRatioLabel,
+  inferResolutionLabel,
+  isCloudUrlExpired,
   listAssets,
   listProjects,
   listWorkflowTemplates,
   readProject,
   readWorkflowTemplate,
+  recordLocalVideo,
   saveWorkflowTemplate,
+  scanLocalVideos,
+  toApiFileUrl,
   upsertAsset,
+  upsertVideoAssetByTaskId,
 } from './workspace.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +60,209 @@ function canvasPath(name) {
 }
 /** 进程启动时刻，随 /api/state 下发，用于页面上自证「你连的是哪个实例」。 */
 const STARTED_AT = new Date().toISOString();
+/** 正在后台下载归档的云端 taskId 集合（防止重复并发下载同一条视频）。 */
+const archivingTasks = new Set();
+/** 正在用 ffprobe 补全分辨率/时长的本地 relPath 集合。 */
+const probingFiles = new Set();
+let lastCloudSyncAt = null;
+let lastCloudSyncSummary = null;
+
+function persistCompletedVideo({
+  taskId,
+  relPath,
+  model,
+  resolution,
+  ratio,
+  duration,
+  fps,
+  draft,
+  prompt,
+  tokens,
+  cost,
+  projectId = 'default',
+  lastFrameRelPath = null,
+  createdAt = null,
+  source = 'web',
+  klingVideoId = null,
+}) {
+  const archived = recordLocalVideo(OUTPUT_DIR, {
+    taskId,
+    klingVideoId,
+    relPath,
+    model,
+    resolution,
+    ratio,
+    duration,
+    fps,
+    draft,
+    prompt,
+    tokens,
+    cost,
+    projectId,
+    lastFrameRelPath,
+    createdAt,
+    source,
+  });
+  try {
+    upsertVideoAssetByTaskId(PROJECT_DIR, projectId || 'default', {
+      type: 'video',
+      name: archived.name,
+      url: archived.url,
+      provider: DEFAULT_PROVIDER,
+      model: model || null,
+      prompt: prompt || '',
+      params: {
+        resolution: resolution || undefined,
+        ratio: ratio || undefined,
+        duration: duration ?? undefined,
+        draft: Boolean(draft),
+      },
+      cost: cost ?? null,
+      source: { kind: source === 'cloud-sync' ? 'cloud-sync' : 'generation', taskId: taskId || undefined },
+    });
+  } catch {
+    /* 资产库写入异常不影响本地视频永久归档 */
+  }
+  return archived;
+}
+
+/**
+ * 后台轻量补全历史本地视频的分辨率/画幅/时长（结果写入 output/.ark-videos.json，单文件只探测一次）。
+ */
+function scheduleProbeMissingVideos(items) {
+  const todo = (items || []).filter((it) =>
+    it &&
+    it.relPath &&
+    (!it.resolution || !it.duration || !it.ratio) &&
+    it.probedMtimeMs !== it.mtimeMs &&
+    !probingFiles.has(it.relPath)
+  );
+  if (!todo.length) return;
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < todo.length) {
+      const it = todo[cursor++];
+      if (probingFiles.has(it.relPath)) continue;
+      probingFiles.add(it.relPath);
+      try {
+        const abs = path.join(OUTPUT_DIR, it.relPath);
+        if (!fs.existsSync(abs)) continue;
+        const r = await probeVideo(abs, { taskType: 'auto' });
+        if (r && r.ok) {
+          recordLocalVideo(OUTPUT_DIR, {
+            relPath: it.relPath,
+            width: r.width,
+            height: r.height,
+            fps: r.fps ? Math.round(r.fps) : undefined,
+            resolution: it.resolution || inferResolutionLabel(r.width, r.height),
+            ratio: it.ratio || inferRatioLabel(r.width, r.height),
+            duration: it.duration ?? Math.round(r.duration),
+            probedMtimeMs: it.mtimeMs,
+          });
+        } else if (r && !r.skipped) {
+          // 探测明确失败时记录 mtimeMs，避免每次请求重复探测坏文件
+          recordLocalVideo(OUTPUT_DIR, { relPath: it.relPath, probedMtimeMs: it.mtimeMs });
+        }
+      } catch {
+        /* ffprobe 不可用或单文件失败时静默跳过 */
+      } finally {
+        probingFiles.delete(it.relPath);
+      }
+    }
+  };
+  const concurrency = Math.min(2, todo.length);
+  for (let i = 0; i < concurrency; i++) worker();
+}
+
+/**
+ * 自动把云端 24 小时内尚未过期的成功成片静默下载到本地永久保存（只做 GET + 下载，绝不 POST）。
+ */
+async function syncCloudVideosToLocal({ apiKey, items = null, projectId = 'default' } = {}) {
+  let key = apiKey;
+  if (!key) {
+    try { key = resolveApiKey().key; } catch { return { ok: false, skipped: true, newlyArchived: 0, skippedExpired: 0, errors: [] }; }
+  }
+  let cloudItems = items;
+  if (!Array.isArray(cloudItems)) {
+    const data = await listTasks({ apiKey: key, status: 'succeeded', pageSize: 50 });
+    cloudItems = data.items || [];
+  }
+  const existingLocal = scanLocalVideos(OUTPUT_DIR, PROJECT_DIR);
+  const localTaskIds = new Set(existingLocal.map((x) => x.taskId).filter(Boolean));
+  const candidates = [];
+  let skippedExpired = 0;
+  for (const it of cloudItems) {
+    if (!it || it.status !== 'succeeded' || !it.id) continue;
+    if (localTaskIds.has(it.id) || archivingTasks.has(it.id)) continue;
+    if (isCloudUrlExpired(it)) {
+      skippedExpired++;
+      continue;
+    }
+    candidates.push(it);
+  }
+
+  let newlyArchived = 0;
+  const errors = [];
+  let cursor = 0;
+  const runWorker = async () => {
+    while (cursor < candidates.length) {
+      const it = candidates[cursor++];
+      if (archivingTasks.has(it.id)) continue;
+      archivingTasks.add(it.id);
+      try {
+        // 再次检查磁盘，避免竞态重复下载
+        if (findLocalVideoByTaskId(OUTPUT_DIR, PROJECT_DIR, it.id)) continue;
+        const videoUrl = it.content?.video_url;
+        if (!videoUrl) continue;
+        const ext = videoExtOf(videoUrl, it.output_format);
+        const shortModel = slugify(String(it.model || 'seedance').replace(/^doubao-/, '').replace(/-\d{6}$/, ''), 24);
+        const createdDate = it.created_at ? new Date(Number(it.created_at) * 1000) : new Date();
+        const tag = [shortModel, it.resolution || '', it.duration ? `${it.duration}s` : ''].filter(Boolean).join('-');
+        const filename = `${tag || 'video'}-${stamp(createdDate)}-${it.id}${ext}`;
+        await download(videoUrl, OUTPUT_DIR, filename);
+        let lastFrameRelPath = null;
+        if (it.content?.last_frame_url) {
+          try {
+            const lfExt = lastFrameExtOf(it.content.last_frame_url);
+            const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
+            await download(it.content.last_frame_url, OUTPUT_DIR, lfName);
+            lastFrameRelPath = lfName;
+          } catch {}
+        }
+        persistCompletedVideo({
+          taskId: it.id,
+          relPath: filename,
+          model: it.model || null,
+          resolution: it.resolution || null,
+          ratio: it.ratio || null,
+          duration: it.duration ?? null,
+          fps: it.framespersecond ?? null,
+          draft: Boolean(it.draft),
+          prompt: '',
+          tokens: it.usage?.completion_tokens ?? it.usage?.total_tokens ?? null,
+          projectId,
+          lastFrameRelPath,
+          createdAt: createdDate.toISOString(),
+          source: 'cloud-sync',
+        });
+        newlyArchived++;
+      } catch (err) {
+        errors.push({ id: it.id, error: err.message });
+      } finally {
+        archivingTasks.delete(it.id);
+      }
+    }
+  };
+
+  if (candidates.length) {
+    const concurrency = Math.min(2, candidates.length);
+    await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+  }
+
+  lastCloudSyncAt = new Date().toISOString();
+  lastCloudSyncSummary = { newlyArchived, skippedExpired, errors: errors.length };
+  return { ok: true, newlyArchived, skippedExpired, errors };
+}
 
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -99,19 +311,26 @@ function localizeRef(v) {
 }
 
 function modelList() {
-  return Object.entries(MODELS).map(([key, m]) => ({
-    provider: DEFAULT_PROVIDER,
-    key,
-    label: m.label,
-    id: m.id,
-    resolutions: m.resolutions,
-    ratios: m.ratios,
-    duration: m.duration,
-    audio: m.audio,
-    draft: m.draft,
-    limits: m.limits || null,
-    pricePerSecond: m.pricePerSecond,
-  }));
+  return Object.entries(MODELS).map(([key, m]) => {
+    const pKey = m.provider || DEFAULT_PROVIDER;
+    const p = PROVIDERS[pKey];
+    return {
+      provider: pKey,
+      providerLabel: p ? p.label : pKey,
+      key,
+      label: m.label,
+      id: m.id,
+      resolutions: m.resolutions,
+      ratios: m.ratios,
+      duration: m.duration,
+      audio: m.audio,
+      draft: m.draft,
+      limits: m.limits || null,
+      capabilities: m.capabilities || null,
+      pricePerSecond: m.pricePerSecond,
+      note: m.note || null,
+    };
+  });
 }
 
 function imageModelList() {
@@ -190,11 +409,30 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
       entry.lastFrameUrl = task.content.last_frame_url;
       try {
         const lfExt = lastFrameExtOf(task.content.last_frame_url);
-        entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`));
+        const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
+        await download(task.content.last_frame_url, OUTPUT_DIR, lfName);
+        entry.lastFrameFile = lfName;
       } catch {
         // 尾帧下载失败不影响主产物
       }
     }
+    persistCompletedVideo({
+      taskId: id,
+      relPath: filename,
+      model: opts.model || task.model || entry.model,
+      resolution: task.resolution || opts.resolution,
+      ratio: task.ratio || opts.ratio,
+      duration: task.duration ?? opts.duration,
+      fps: task.framespersecond ?? null,
+      draft: Boolean(task.draft),
+      prompt: opts.prompt || entry.prompt || '',
+      tokens: entry.tokens,
+      cost: entry.cost ?? null,
+      projectId: entry.projectId || 'default',
+      lastFrameRelPath: entry.lastFrameFile || null,
+      createdAt: entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString(),
+      source: 'web',
+    });
   } catch (err) {
     // 查询超时或临时网络错误不等于远端任务失败。清掉内存项后，
     // 下一次 GET 会凭 task id 再向官方接口续查。
@@ -210,9 +448,39 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
 
 /**
  * 页面自动保存里会留下 task id。服务端若刚好重启，内存任务表已空，
- * 这里用官方 GET 恢复状态；绝不重新 POST，避免重复计费。
+ * 这里先查本地永久归档库（避免重复下载，也让超过 24h 的已归档视频永久可播），
+ * 本地没有时再用官方 GET 恢复状态；绝不重新 POST，避免重复计费。
  */
 async function recoverTaskFromRemote({ id, apiKey }) {
+  const existing = findLocalVideoByTaskId(OUTPUT_DIR, PROJECT_DIR, id);
+  if (existing) {
+    const entry = {
+      id,
+      status: 'succeeded',
+      createdAt: Date.parse(existing.createdAt || '') || existing.mtimeMs || Date.now(),
+      updatedAt: existing.mtimeMs || Date.now(),
+      finishedAt: existing.mtimeMs || Date.now(),
+      model: existing.model || null,
+      estimate: null,
+      draft: Boolean(existing.draft),
+      draftFrom: null,
+      prompt: existing.prompt || '',
+      file: existing.relPath,
+      path: existing.absPath,
+      url: existing.url,
+      resolution: existing.resolution,
+      ratio: existing.ratio,
+      duration: existing.duration,
+      framespersecond: existing.fps,
+      tokens: existing.tokens,
+      lastFrameFile: existing.lastFrameRelPath || null,
+      recovered: true,
+      archivedLocally: true,
+    };
+    tasks.set(id, entry);
+    return entry;
+  }
+
   const task = await queryTask({ apiKey, id });
   const entry = {
     id,
@@ -242,8 +510,22 @@ async function recoverTaskFromRemote({ id, apiKey }) {
     entry.error = '任务成功但没有 video_url';
     return entry;
   }
-  const ext = videoExtOf(remoteUrl);
-  const filename = `恢复任务-${id}${ext}`;
+  if (isCloudUrlExpired(task)) {
+    entry.status = 'succeeded';
+    entry.remoteUrl = remoteUrl;
+    entry.expired = true;
+    entry.resolution = task.resolution;
+    entry.ratio = task.ratio;
+    entry.duration = task.duration;
+    entry.framespersecond = task.framespersecond;
+    entry.tokens = task.usage?.completion_tokens ?? task.usage?.total_tokens ?? null;
+    entry.finishedAt = Date.now();
+    return entry;
+  }
+  const ext = videoExtOf(remoteUrl, task.output_format);
+  const shortModel = slugify(String(task.model || 'seedance').replace(/^doubao-/, '').replace(/-\d{6}$/, ''), 24);
+  const createdDate = task.created_at ? new Date(Number(task.created_at) * 1000) : new Date();
+  const filename = `${shortModel}-${task.resolution || 'video'}-${task.duration ? `${task.duration}s-` : ''}${stamp(createdDate)}-${id}${ext}`;
   let saved;
   try {
     saved = await download(remoteUrl, OUTPUT_DIR, filename);
@@ -262,24 +544,90 @@ async function recoverTaskFromRemote({ id, apiKey }) {
   entry.ratio = task.ratio;
   entry.duration = task.duration;
   entry.framespersecond = task.framespersecond;
+  entry.tokens = task.usage?.completion_tokens ?? task.usage?.total_tokens ?? null;
   if (task.content?.last_frame_url) {
     try {
       const lfExt = lastFrameExtOf(task.content.last_frame_url);
-      entry.lastFrameFile = await download(task.content.last_frame_url, OUTPUT_DIR, filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`));
+      const lfName = filename.replace(/\.(mp4|mov)$/i, `-lastframe${lfExt}`);
+      await download(task.content.last_frame_url, OUTPUT_DIR, lfName);
+      entry.lastFrameFile = lfName;
     } catch {
       /* 尾帧恢复失败不影响主产物 */
     }
   }
+  persistCompletedVideo({
+    taskId: id,
+    relPath: filename,
+    model: task.model || null,
+    resolution: task.resolution || null,
+    ratio: task.ratio || null,
+    duration: task.duration ?? null,
+    fps: task.framespersecond ?? null,
+    draft: Boolean(task.draft),
+    prompt: '',
+    tokens: entry.tokens,
+    projectId: 'default',
+    lastFrameRelPath: entry.lastFrameFile || null,
+    createdAt: createdDate.toISOString(),
+    source: 'recover',
+  });
   return entry;
 }
 
+function runExternalTaskInBackground({ id, providerKey, meta, credentials, opts }) {
+  const entry = tasks.get(id);
+  (async () => {
+    try {
+      const task = await waitProviderVideoTask(providerKey, {
+        id,
+        meta,
+        credentials,
+        onTick: (t) => {
+          entry.status = t.status || 'running';
+          entry.updatedAt = Date.now();
+        },
+      });
+      entry.status = task.status;
+      entry.updatedAt = Date.now();
+      if (task.status !== 'succeeded' || !task.videoUrl) {
+        entry.status = 'failed';
+        entry.error = task.error || task.status || '任务失败';
+        entry.finishedAt = Date.now();
+        return;
+      }
+      const filename = `${slugify(opts.model.key || providerKey, 24)}-${opts.resolution || '720p'}-${opts.duration || 5}s-${stamp()}.mp4`;
+      const saved = await downloadProviderVideo(task.videoUrl, OUTPUT_DIR, filename, task.downloadHeaders || {});
+      entry.file = filename;
+      entry.path = saved;
+      entry.remoteUrl = task.videoUrl;
+      if (task.klingVideoId) entry.klingVideoId = task.klingVideoId;
+      entry.resolution = opts.resolution;
+      entry.ratio = opts.ratio;
+      entry.duration = opts.duration;
+      entry.finishedAt = Date.now();
+      persistCompletedVideo({
+        taskId: id,
+        klingVideoId: task.klingVideoId || null,
+        relPath: filename,
+        model: opts.modelId,
+        resolution: opts.resolution || null,
+        ratio: opts.ratio || null,
+        duration: opts.duration ?? null,
+        draft: Boolean(opts.draft),
+        prompt: opts.prompt || '',
+        projectId: entry.projectId || 'default',
+        createdAt: new Date(entry.createdAt || Date.now()).toISOString(),
+        source: `web:${providerKey}`,
+      });
+    } catch (err) {
+      entry.status = 'failed';
+      entry.error = err.message || String(err);
+      entry.finishedAt = Date.now();
+    }
+  })();
+}
+
 async function handleCreate(body) {
-  let provider;
-  try {
-    provider = resolveProvider(body.provider, 'video');
-  } catch (err) {
-    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
-  }
   const firstFrame = localizeRef(body.firstFrame);
   const lastFrame = localizeRef(body.lastFrame);
   const refImages = (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef);
@@ -297,6 +645,8 @@ async function handleCreate(body) {
       video: Array.isArray(body.refVideos) ? body.refVideos : [],
       audio: Array.isArray(body.refAudios) ? body.refAudios : [],
       'task-type': body.taskType || 'auto',
+      klingTaskType: body.klingTaskType || undefined,
+      minimaxRegenFrom: body.minimaxRegenFrom || undefined,
       seed: body.seed === '' || body.seed === undefined ? undefined : body.seed,
       draft: Boolean(body.draft) && !body.draftFrom,
       'draft-from': body.draftFrom || undefined,
@@ -311,8 +661,112 @@ async function handleCreate(body) {
   } catch (err) {
     return { code: 400, body: { ok: false, error: err.message } };
   }
-  opts.generateAudio = body.generateAudio !== false;
-  opts.watermark = Boolean(body.watermark);
+
+  let provider;
+  try {
+    // 若模型已绑定非默认厂商（如 google / dashscope / kling / minimax / runway），自动对齐
+    const targetProvider = opts.model?.provider || body.provider || DEFAULT_PROVIDER;
+    provider = resolveProvider(targetProvider, 'video');
+  } catch (err) {
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+  }
+
+  // 非火山方舟厂商：走统一多厂商适配器
+  if (provider.key !== 'volcengine') {
+    opts.generateAudio = body.generateAudio !== false;
+    opts.watermark = Boolean(body.watermark);
+    if (typeof body.negativePrompt === 'string' && body.negativePrompt.trim()) {
+      opts.negativePrompt = body.negativePrompt.trim();
+    }
+    if (body.promptExtend !== undefined) opts.promptExtend = Boolean(body.promptExtend);
+    if (body.shotType) opts.shotType = String(body.shotType).trim();
+    if (body.cfgScale !== undefined && body.cfgScale !== '') {
+      const n = Number(body.cfgScale);
+      if (Number.isFinite(n)) opts.cfgScale = Math.max(0, Math.min(1, n));
+    }
+    if (body.klingMode) opts.klingMode = String(body.klingMode).trim();
+    // 可灵专属能力参数（严格按 provider 与 model.capabilities 隔离，非可灵模型自动忽略）
+    if (provider.key === 'kling') {
+      const cap = opts.model?.capabilities || {};
+      const kTask = String(body.klingTaskType || 'generate').trim().toLowerCase();
+      if (kTask === 'extend' && cap.klingExtend) {
+        opts.klingTaskType = 'extend';
+        if (body.klingVideoId) opts.klingVideoId = String(body.klingVideoId).trim();
+      } else if (kTask === 'lip-sync' && cap.klingLipSync) {
+        opts.klingTaskType = 'lip-sync';
+        if (body.klingVideoId) opts.klingVideoId = String(body.klingVideoId).trim();
+        if (body.klingVideoUrl) opts.klingVideoUrl = String(body.klingVideoUrl).trim();
+        if (body.klingLipSyncMode) opts.klingLipSyncMode = String(body.klingLipSyncMode).trim();
+        if (body.klingLipSyncAudio) opts.klingLipSyncAudio = localizeRef(body.klingLipSyncAudio);
+        if (body.klingLipSyncText) opts.klingLipSyncText = String(body.klingLipSyncText).trim();
+        if (body.klingLipSyncVoiceId) opts.klingLipSyncVoiceId = String(body.klingLipSyncVoiceId).trim();
+        if (body.klingLipSyncVoiceLang) opts.klingLipSyncVoiceLang = String(body.klingLipSyncVoiceLang).trim();
+        if (body.klingLipSyncVoiceSpeed !== undefined && body.klingLipSyncVoiceSpeed !== '') {
+          opts.klingLipSyncVoiceSpeed = Number(body.klingLipSyncVoiceSpeed);
+        }
+      } else {
+        opts.klingTaskType = 'generate';
+      }
+      if (cap.klingCameraControl && body.klingCameraControl && typeof body.klingCameraControl === 'object') {
+        opts.klingCameraControl = body.klingCameraControl;
+      }
+      if (cap.klingOmniVideo) {
+        if (body.klingVideoReferType) opts.klingVideoReferType = String(body.klingVideoReferType).trim();
+        if (body.klingKeepOriginalSound !== undefined) opts.klingKeepOriginalSound = Boolean(body.klingKeepOriginalSound);
+      }
+      if (cap.klingPrecisionMode && body.klingPrecisionMode !== undefined) {
+        opts.klingPrecisionMode = Boolean(body.klingPrecisionMode);
+      }
+    }
+    if (body.promptOptimizer !== undefined) opts.promptOptimizer = Boolean(body.promptOptimizer);
+    if (body.fastPretreatment !== undefined) opts.fastPretreatment = Boolean(body.fastPretreatment);
+    if (provider.key === 'minimax' && opts.model?.capabilities?.minimaxExpansionMode && body.minimaxExpansionMode) {
+      opts.minimaxExpansionMode = String(body.minimaxExpansionMode).trim();
+    }
+    if (provider.key === 'minimax' && opts.model?.capabilities?.minimaxRegen2k && body.minimaxRegenFrom) {
+      opts.minimaxRegenFrom = String(body.minimaxRegenFrom).trim();
+      opts.resolution = '2k';
+    }
+    let credentials;
+    try {
+      credentials = resolveProviderCredentials(provider.key).values;
+    } catch (err) {
+      return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+    }
+    let created;
+    try {
+      created = await createProviderVideoTask(provider.key, { opts, credentials });
+    } catch (err) {
+      return { code: 502, body: { ok: false, error: err.message } };
+    }
+    const id = created.id;
+    const estCost = estimateCost(opts.model, opts.resolution, opts.duration);
+    const estimate = estCost !== null
+      ? `${provider.label} · ${opts.resolution || ''} ${opts.duration || ''}s · 约 ¥${estCost.toFixed(2)}（参考刊例价）`
+      : `${provider.label} · ${opts.resolution || ''} ${opts.duration || ''}s（以官网计费为准）`;
+    tasks.set(id, {
+      id,
+      provider: provider.key,
+      projectId: body.projectId || 'default',
+      status: 'queued',
+      createdAt: Date.now(),
+      model: opts.modelId,
+      estimate,
+      cost: estCost,
+      draft: Boolean(opts.draft),
+      draftFrom: opts.draftFrom || null,
+      prompt: opts.prompt || '',
+    });
+    runExternalTaskInBackground({ id, providerKey: provider.key, meta: created.meta, credentials, opts });
+    return { code: 200, body: { ok: true, id, provider: provider.key, estimate } };
+  }
+  // 官方硬规：基于 Draft 升清正式片（draftFrom）时，generate_audio 等自动复用参数禁止传入，传了必报错
+  if (!opts.draftFrom) {
+    opts.generateAudio = body.generateAudio !== false;
+    opts.watermark = Boolean(body.watermark);
+  } else if (body.watermark !== undefined) {
+    opts.watermark = Boolean(body.watermark);
+  }
 
   let apiKey;
   try {
@@ -344,20 +798,24 @@ async function handleCreate(body) {
   const id = created.id;
   if (!id) return { code: 502, body: { ok: false, error: '创建任务未返回 ID：' + JSON.stringify(created) } };
 
+  const hasKnownDuration = Number.isFinite(Number(opts.duration)) && Number(opts.duration) > 0;
+  const cost = hasKnownDuration ? estimateCost(opts.model, opts.resolution, Number(opts.duration)) : null;
+  const estimate = cost !== null
+    ? `${opts.resolution} ${opts.duration}s ≈ ${cost} 元`
+    : (opts.draftFrom ? `${opts.resolution} 正式片（按样片时长计费）` : null);
   tasks.set(id, {
     id,
     provider: provider.key,
+    projectId: body.projectId || 'default',
     status: 'queued',
     createdAt: Date.now(),
     model: opts.modelId,
-    estimate: null,
+    estimate,
+    cost,
     draft: Boolean(opts.draft),
     draftFrom: opts.draftFrom || null,
     prompt: opts.prompt || '',
   });
-  const cost = opts.duration === -1 ? null : estimateCost(opts.model, opts.resolution, opts.duration);
-  const estimate = cost === null ? null : `${opts.resolution} ${opts.duration}s ≈ ${cost} 元`;
-  tasks.get(id).estimate = estimate;
   runTaskInBackground({ id, apiKey, opts, payload });
 
   return { code: 200, body: { ok: true, id, provider: provider.key, estimate } };
@@ -579,7 +1037,8 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
           keyHint: envKey ? '来自环境变量' : keyHintOf(cfg.apiKey),
           baseUrl: BASE_URL,
           defaultProvider: DEFAULT_PROVIDER,
-          providers: providerList(),
+          providers: providerStatuses(cfg),
+          httpProxy: cfg.httpProxy || '',
           defaultModel: DEFAULT_MODEL,
           models: modelList(),
           defaultImageModel: DEFAULT_IMAGE_MODEL,
@@ -619,6 +1078,32 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         if (promptModel) {
           cfg.promptModel = promptModel;
           saved.promptModel = promptModel;
+        }
+
+        // 多厂商 API 密钥与代理配置
+        const extraSecretFields = [
+          'dashscopeApiKey',
+          'klingApiKey',
+          'klingAccessKey',
+          'klingSecretKey',
+          'minimaxApiKey',
+          'runwayApiKey',
+        ];
+        for (const f of extraSecretFields) {
+          if (typeof body[f] === 'string' && body[f].trim()) {
+            cfg[f] = body[f].trim();
+            saved[f] = maskSecret(cfg[f]);
+          }
+        }
+        for (const f of ['dashscopeWorkspaceId', 'dashscopeRegion']) {
+          if (typeof body[f] === 'string' && body[f].trim()) {
+            cfg[f] = body[f].trim();
+            saved[f] = cfg[f];
+          }
+        }
+        if (body.httpProxy !== undefined) {
+          cfg.httpProxy = String(body.httpProxy || '').trim();
+          saved.httpProxy = cfg.httpProxy || '已清空';
         }
 
         if (!Object.keys(saved).length) {
@@ -666,6 +1151,34 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         const body = await readBody(req);
         const out = await handleCreate(body);
         return sendJson(res, out.code, out.body);
+      }
+
+      if (req.method === 'POST' && p === '/api/minimax/context-ir') {
+        const body = await readBody(req);
+        let credentials;
+        try {
+          credentials = resolveProviderCredentials('minimax').values;
+        } catch (err) {
+          return sendJson(res, 400, { ok: false, error: err.message, code: err.code });
+        }
+        try {
+          const out = await runMinimaxH3ContextIr({
+            opts: {
+              prompt: body.prompt || '',
+              firstFrame: localizeRef(body.firstFrame),
+              lastFrame: localizeRef(body.lastFrame),
+              refImages: (Array.isArray(body.refImages) ? body.refImages : []).map(localizeRef),
+              refVideos: Array.isArray(body.refVideos) ? body.refVideos : [],
+              refAudios: Array.isArray(body.refAudios) ? body.refAudios : [],
+              duration: body.duration,
+              ratio: body.ratio,
+            },
+            credentials,
+          });
+          return sendJson(res, 200, { ok: true, taskId: out.taskId, prompt: out.prompt });
+        } catch (err) {
+          return sendJson(res, 502, { ok: false, error: err.message });
+        }
       }
 
       if (req.method === 'GET' && p === '/api/presets') {
@@ -735,6 +1248,41 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         return sendJson(res, out.code, out.body);
       }
 
+      if (req.method === 'GET' && p === '/api/videos') {
+        const items = scanLocalVideos(OUTPUT_DIR, PROJECT_DIR);
+        scheduleProbeMissingVideos(items);
+        return sendJson(res, 200, {
+          ok: true,
+          dir: OUTPUT_DIR,
+          items,
+          archiving: [...archivingTasks],
+          lastSyncAt: lastCloudSyncAt,
+          lastSyncSummary: lastCloudSyncSummary,
+        });
+      }
+
+      if (req.method === 'POST' && p === '/api/videos/sync') {
+        const body = await readBody(req, 1 * 1024 * 1024);
+        const projectId = body?.projectId || 'default';
+        let syncResult = { ok: true, newlyArchived: 0, skippedExpired: 0, errors: [] };
+        try {
+          syncResult = await syncCloudVideosToLocal({ projectId });
+        } catch (err) {
+          syncResult = { ok: false, error: err.message, newlyArchived: 0, skippedExpired: 0, errors: [] };
+        }
+        const items = scanLocalVideos(OUTPUT_DIR, PROJECT_DIR);
+        scheduleProbeMissingVideos(items);
+        return sendJson(res, 200, {
+          ok: true,
+          dir: OUTPUT_DIR,
+          totalLocal: items.length,
+          items,
+          archiving: [...archivingTasks],
+          sync: syncResult,
+          lastSyncAt: lastCloudSyncAt,
+        });
+      }
+
       if (req.method === 'GET' && p === '/api/tasks') {
         let apiKey;
         try {
@@ -748,7 +1296,21 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
             status: url.searchParams.get('status') || undefined,
             pageSize: Number(url.searchParams.get('size')) || 20,
           });
-          return sendJson(res, 200, { ok: true, items: data.items || [] });
+          const localMap = new Map(
+            scanLocalVideos(OUTPUT_DIR, PROJECT_DIR)
+              .filter((x) => x.taskId)
+              .map((x) => [x.taskId, x])
+          );
+          const rawItems = data.items || [];
+          const items = rawItems.map((it) => {
+            const loc = localMap.get(it.id);
+            return loc
+              ? { ...it, localFile: loc.relPath, localUrl: loc.url, localPath: loc.absPath }
+              : it;
+          });
+          // 顺手异步把 24 小时内尚未落盘的云端成功成片拉到本地永久保存（不阻塞当前响应）
+          syncCloudVideosToLocal({ apiKey, items: rawItems }).catch(() => {});
+          return sendJson(res, 200, { ok: true, items, archiving: [...archivingTasks] });
         } catch (err) {
           return sendJson(res, 502, { ok: false, error: err.message });
         }
@@ -776,6 +1338,11 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         const id = decodeURIComponent(p.slice('/api/task/'.length));
         let entry = tasks.get(id);
         if (!entry) {
+          const existing = findLocalVideoByTaskId(OUTPUT_DIR, PROJECT_DIR, id);
+          if (existing) {
+            entry = await recoverTaskFromRemote({ id, apiKey: null });
+            return sendJson(res, 200, entry);
+          }
           let apiKey;
           try {
             apiKey = resolveApiKey().key;
@@ -826,7 +1393,10 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         const body = await readBody(req, 2 * 1024 * 1024);
         try {
           const projectId = body.projectId || 'default';
-          const asset = upsertAsset(PROJECT_DIR, projectId, body.asset || body);
+          const input = body.asset || body;
+          const asset = input?.type === 'video' && (input.source?.taskId || input.url) && !input.id
+            ? upsertVideoAssetByTaskId(PROJECT_DIR, projectId, input)
+            : upsertAsset(PROJECT_DIR, projectId, input);
           return sendJson(res, 200, { ok: true, projectId, asset });
         } catch (err) {
           return sendJson(res, 400, { ok: false, error: err.message });
@@ -985,6 +1555,16 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
       try {
         await listenOn(target);
         banner(target);
+        // 启动后扫描本地成片并异步抢救云端 24 小时内未落盘成片；之后每 15 分钟静默巡检一次（仅 GET + 下载，绝不 POST）
+        const runBgSync = () => {
+          try {
+            const local = scanLocalVideos(OUTPUT_DIR, PROJECT_DIR);
+            scheduleProbeMissingVideos(local);
+          } catch {}
+          syncCloudVideosToLocal().catch(() => {});
+        };
+        setTimeout(runBgSync, 2000).unref();
+        setInterval(runBgSync, 15 * 60 * 1000).unref();
         if (open) openBrowser(`http://${host}:${target}/`);
         return;
       } catch (err) {

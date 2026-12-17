@@ -176,16 +176,23 @@ export async function waitTask({ apiKey, id, timeoutMs = 20 * 60 * 1000, minInte
 export async function download(url, destDir, filename) {
   fs.mkdirSync(destDir, { recursive: true });
   const dest = path.join(destDir, filename);
+  const part = `${dest}.${process.pid}.${Date.now()}.part`;
   const res = await fetch(url);
   if (!res.ok) {
     const err = new Error(`下载产物失败 HTTP ${res.status}`);
     err.exitCode = 1;
     throw err;
   }
-  if (res.body) {
-    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(dest));
-  } else {
-    fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+  try {
+    if (res.body) {
+      await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(part));
+    } else {
+      fs.writeFileSync(part, Buffer.from(await res.arrayBuffer()));
+    }
+    fs.renameSync(part, dest);
+  } catch (err) {
+    try { if (fs.existsSync(part)) fs.unlinkSync(part); } catch {}
+    throw err;
   }
   return dest;
 }
