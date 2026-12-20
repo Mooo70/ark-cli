@@ -49,7 +49,7 @@ https://<桶名>.tos-cn-beijing.volces.com/<对象路径>/cat.mp4
 
 | 项 | 值 |
 |---|---|
-| 来源 Origin | `*`（或精确到 `http://127.0.0.1:5299`） |
+| 来源 Origin | `*`（或精确到 `http://127.0.0.1:18080`） |
 | 允许方法 | `GET`、`HEAD` |
 | 暴露 Headers | `Content-Length`、`Content-Range`、`Accept-Ranges`、`ETag`、`Last-Modified` |
 

@@ -4,12 +4,12 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { CONFIG_FILE, maskSecret, providerStatuses, readConfig, resolveApiKey, resolveProviderCredentials, writeConfig } from './config.js';
-import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, estimateCost } from './models.js';
+import { DEFAULT_IMAGE_MODEL, DEFAULT_MODEL, IMAGE_MODELS, LLM_MODELS, MODELS, estimateCost, resolveImageModel } from './models.js';
 import { normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { probeVideo } from './probe.js';
 import { presetList } from './presets.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, slugify, stamp, videoExtOf, waitTask } from './ark.js';
-import { createProviderVideoTask, downloadProviderVideo, runMinimaxH3ContextIr, waitProviderVideoTask } from './adapters.js';
+import { createProviderVideoTask, downloadProviderVideo, listKlingTasks, runMinimaxH3ContextIr, waitProviderVideoTask } from './adapters.js';
 import { normalizeVideoOptions } from './cli.js';
 import { buildVideoContext, optimizePrompt, resolveLlmTarget } from './prompt.js';
 import { BALANCE_THRESHOLD, buildAccountReport, resolveAccessKey } from './account.js';
@@ -66,6 +66,98 @@ const archivingTasks = new Set();
 const probingFiles = new Set();
 let lastCloudSyncAt = null;
 let lastCloudSyncSummary = null;
+
+/* ---------- 任务账本：跨页面刷新/进程重启保留所有厂商任务，供「最近任务」与断点续跑 ---------- */
+const TASK_LEDGER_FILE = path.join(OUTPUT_DIR, '.ark-tasks.json');
+const taskLedger = new Map();
+let ledgerWriteTimer = null;
+let ledgerRecoveryStarted = false;
+
+function readTaskLedgerFile() {
+  try {
+    const raw = JSON.parse(fs.readFileSync(TASK_LEDGER_FILE, 'utf8'));
+    for (const it of Array.isArray(raw?.items) ? raw.items : []) {
+      if (it && it.id) taskLedger.set(String(it.id), it);
+    }
+  } catch {
+    /* 首次运行无账本 */
+  }
+}
+
+function persistTaskLedger() {
+  if (ledgerWriteTimer) return;
+  ledgerWriteTimer = setTimeout(() => {
+    ledgerWriteTimer = null;
+    try {
+      const items = [...taskLedger.values()]
+        .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+        .slice(0, 120);
+      fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+      const tmp = `${TASK_LEDGER_FILE}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ updatedAt: Date.now(), items }, null, 2), 'utf8');
+      fs.renameSync(tmp, TASK_LEDGER_FILE);
+    } catch {
+      /* 账本写失败不影响主流程 */
+    }
+  }, 300);
+  if (ledgerWriteTimer.unref) ledgerWriteTimer.unref();
+}
+
+function ledgerRecordOf(entry) {
+  return {
+    id: String(entry.id),
+    provider: entry.provider || DEFAULT_PROVIDER,
+    projectId: entry.projectId || 'default',
+    status: entry.status || 'queued',
+    createdAt: entry.createdAt || Date.now(),
+    updatedAt: entry.updatedAt || Date.now(),
+    finishedAt: entry.finishedAt || null,
+    model: entry.model || null,
+    modelKey: entry.modelKey || null,
+    estimate: entry.estimate || null,
+    cost: entry.cost ?? null,
+    draft: Boolean(entry.draft),
+    draftFrom: entry.draftFrom || null,
+    prompt: entry.prompt || '',
+    resolution: entry.resolution || null,
+    ratio: entry.ratio || null,
+    duration: entry.duration ?? null,
+    file: entry.file || null,
+    path: entry.path || null,
+    remoteUrl: entry.remoteUrl || null,
+    error: entry.error || null,
+    tokens: entry.tokens ?? null,
+    klingVideoId: entry.klingVideoId || null,
+    klingMeta: entry.klingMeta || null,
+    lastFrameFile: entry.lastFrameFile || null,
+  };
+}
+
+function ledgerUpsert(entry) {
+  if (!entry || !entry.id) return;
+  taskLedger.set(String(entry.id), ledgerRecordOf(entry));
+  persistTaskLedger();
+}
+
+/** 账本记录 → 前端「最近任务」列表项（对齐火山方舟 listTasks 字段形状） */
+function ledgerRecordToTaskItem(rec) {
+  return {
+    id: rec.id,
+    provider: rec.provider || DEFAULT_PROVIDER,
+    model: rec.model || null,
+    status: rec.status || 'queued',
+    created_at: Math.floor((rec.createdAt || 0) / 1000),
+    updated_at: Math.floor((rec.updatedAt || rec.createdAt || 0) / 1000),
+    resolution: rec.resolution || null,
+    ratio: rec.ratio || null,
+    duration: rec.duration ?? null,
+    draft: Boolean(rec.draft),
+    error: rec.error || null,
+    klingVideoId: rec.klingVideoId || null,
+    content: rec.remoteUrl ? { video_url: rec.remoteUrl } : undefined,
+    source: 'ledger',
+  };
+}
 
 function persistCompletedVideo({
   taskId,
@@ -335,18 +427,29 @@ function modelList() {
 
 function imageModelList() {
   return Object.entries(IMAGE_MODELS).map(([key, m]) => ({
-    provider: DEFAULT_PROVIDER,
+    provider: m.provider || DEFAULT_PROVIDER,
     key,
     label: m.label,
     id: m.id,
+    apiPath: m.apiPath || null,
     sizes: m.sizes,
+    ratios: m.ratios || null,
     formats: m.formats,
     group: m.group,
+    series: Boolean(m.series),
     maxImages: m.maxImages,
     maxRefs: m.maxRefs,
+    requiresRefs: Boolean(m.requiresRefs),
+    async: Boolean(m.async),
     pricePerImage: m.pricePerImage,
+    priceBySize: m.priceBySize || null,
     pricePerRef: m.pricePerRef || 0,
     priceTiers: m.priceTiers || null,
+    sizeHint: m.sizeHint || null,
+    note: m.note || null,
+    tokenPlanUnavailable: Boolean(m.tokenPlanUnavailable),
+    verified: m.verified !== false,
+    verifiedNote: m.verifiedNote || null,
     deprecated: Boolean(m.deprecated),
     deprecatedNote: m.deprecatedNote || null,
   }));
@@ -386,6 +489,7 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
       entry.status = task.status;
       entry.error = task.error?.message || task.error?.code || task.status;
       entry.finishedAt = Date.now();
+      ledgerUpsert(entry);
       return;
     }
     remoteSucceeded = true;
@@ -433,6 +537,7 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
       createdAt: entry.createdAt ? new Date(entry.createdAt).toISOString() : new Date().toISOString(),
       source: 'web',
     });
+    ledgerUpsert(entry);
   } catch (err) {
     // 查询超时或临时网络错误不等于远端任务失败。清掉内存项后，
     // 下一次 GET 会凭 task id 再向官方接口续查。
@@ -443,6 +548,7 @@ async function runTaskInBackground({ id, apiKey, opts, payload }) {
     entry.status = 'failed';
     entry.error = err.message;
     entry.finishedAt = Date.now();
+    ledgerUpsert(entry);
   }
 }
 
@@ -585,6 +691,8 @@ function runExternalTaskInBackground({ id, providerKey, meta, credentials, opts 
         onTick: (t) => {
           entry.status = t.status || 'running';
           entry.updatedAt = Date.now();
+          const rec = taskLedger.get(String(id));
+          if (rec) rec.status = entry.status;
         },
       });
       entry.status = task.status;
@@ -593,6 +701,7 @@ function runExternalTaskInBackground({ id, providerKey, meta, credentials, opts 
         entry.status = 'failed';
         entry.error = task.error || task.status || '任务失败';
         entry.finishedAt = Date.now();
+        ledgerUpsert(entry);
         return;
       }
       const filename = `${slugify(opts.model.key || providerKey, 24)}-${opts.resolution || '720p'}-${opts.duration || 5}s-${stamp()}.mp4`;
@@ -619,12 +728,61 @@ function runExternalTaskInBackground({ id, providerKey, meta, credentials, opts 
         createdAt: new Date(entry.createdAt || Date.now()).toISOString(),
         source: `web:${providerKey}`,
       });
+      ledgerUpsert(entry);
     } catch (err) {
       entry.status = 'failed';
       entry.error = err.message || String(err);
       entry.finishedAt = Date.now();
+      ledgerUpsert(entry);
     }
   })();
+}
+
+/**
+ * 服务启动时读账本：所有任务记录立即恢复到内存（/api/tasks 可见），
+ * 未终态的任务继续只读轮询并在完成后自动落盘（绝不重新 POST，不会重复计费）。
+ */
+function resumeTaskLedgerOnStart() {
+  if (ledgerRecoveryStarted) return;
+  ledgerRecoveryStarted = true;
+  readTaskLedgerFile();
+  for (const rec of taskLedger.values()) {
+    if (!rec?.id || tasks.has(rec.id)) continue;
+    const entry = { ...rec };
+    tasks.set(rec.id, entry);
+    if (['succeeded', 'failed', 'cancelled', 'expired'].includes(entry.status)) continue;
+    if (rec.provider === 'kling') {
+      let credentials;
+      try {
+        credentials = resolveProviderCredentials('kling').values;
+      } catch {
+        continue; // 未配置可灵 Key 时保留账本记录即可
+      }
+      runExternalTaskInBackground({
+        id: rec.id,
+        providerKey: 'kling',
+        meta: rec.klingMeta || { kind: 'kling-v2-task' },
+        credentials,
+        opts: {
+          model: { key: rec.modelKey || rec.model || 'kling' },
+          modelId: rec.model || undefined,
+          resolution: rec.resolution || undefined,
+          ratio: rec.ratio || undefined,
+          duration: rec.duration ?? undefined,
+          draft: Boolean(rec.draft),
+          prompt: rec.prompt || '',
+        },
+      });
+    } else if ((rec.provider || DEFAULT_PROVIDER) === DEFAULT_PROVIDER) {
+      let apiKey;
+      try {
+        apiKey = resolveApiKey().key;
+      } catch {
+        continue;
+      }
+      runTaskInBackground({ id: rec.id, apiKey, opts: { prompt: rec.prompt || 'resume', model: rec.model || DEFAULT_MODEL }, payload: null });
+    }
+  }
 }
 
 async function handleCreate(body) {
@@ -744,19 +902,26 @@ async function handleCreate(body) {
     const estimate = estCost !== null
       ? `${provider.label} · ${opts.resolution || ''} ${opts.duration || ''}s · 约 ¥${estCost.toFixed(2)}（参考刊例价）`
       : `${provider.label} · ${opts.resolution || ''} ${opts.duration || ''}s（以官网计费为准）`;
-    tasks.set(id, {
+    const entry = {
       id,
       provider: provider.key,
       projectId: body.projectId || 'default',
       status: 'queued',
       createdAt: Date.now(),
       model: opts.modelId,
+      modelKey: opts.model?.key || null,
       estimate,
       cost: estCost,
       draft: Boolean(opts.draft),
       draftFrom: opts.draftFrom || null,
       prompt: opts.prompt || '',
-    });
+      resolution: opts.resolution || null,
+      ratio: opts.ratio || null,
+      duration: opts.duration ?? null,
+      klingMeta: created.meta || null,
+    };
+    tasks.set(id, entry);
+    ledgerUpsert(entry);
     runExternalTaskInBackground({ id, providerKey: provider.key, meta: created.meta, credentials, opts });
     return { code: 200, body: { ok: true, id, provider: provider.key, estimate } };
   }
@@ -803,32 +968,38 @@ async function handleCreate(body) {
   const estimate = cost !== null
     ? `${opts.resolution} ${opts.duration}s ≈ ${cost} 元`
     : (opts.draftFrom ? `${opts.resolution} 正式片（按样片时长计费）` : null);
-  tasks.set(id, {
+  const volcEntry = {
     id,
     provider: provider.key,
     projectId: body.projectId || 'default',
     status: 'queued',
     createdAt: Date.now(),
     model: opts.modelId,
+    modelKey: opts.model?.key || null,
     estimate,
     cost,
     draft: Boolean(opts.draft),
     draftFrom: opts.draftFrom || null,
     prompt: opts.prompt || '',
-  });
+    resolution: opts.resolution || null,
+    ratio: opts.ratio || null,
+    duration: opts.duration ?? null,
+  };
+  tasks.set(id, volcEntry);
+  ledgerUpsert(volcEntry);
   runTaskInBackground({ id, apiKey, opts, payload });
 
   return { code: 200, body: { ok: true, id, provider: provider.key, estimate } };
 }
 
-/** 生图：同步等待结果（通常 10–40s），不写任务表。 */
+/** 按模型所属厂商解析凭证：火山沿用方舟 apiKey 校验，其余厂商走多厂商配置文件 */
+function resolveImageCredentials(providerKey) {
+  if (!providerKey || providerKey === DEFAULT_PROVIDER) return { apiKey: resolveApiKey().key };
+  return resolveProviderCredentials(providerKey).values;
+}
+
+/** 生图：等结果返回（同步厂商 10–40s；可灵/Runway 异步任务会轮询到出图），不写任务表。 */
 async function handleImage(body) {
-  let provider;
-  try {
-    provider = resolveProvider(body.provider, 'image');
-  } catch (err) {
-    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
-  }
   let opts;
   try {
     opts = normalizeImageOptions({
@@ -845,16 +1016,24 @@ async function handleImage(body) {
     return { code: 400, body: { ok: false, error: err.message } };
   }
 
-  let apiKey;
+  const providerKey = opts.provider || opts.model.provider || DEFAULT_PROVIDER;
+  let provider;
   try {
-    apiKey = resolveApiKey().key;
+    provider = resolveProvider(providerKey, 'image');
   } catch (err) {
-    return { code: 400, body: { ok: false, error: err.message } };
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
+  }
+
+  let credentials;
+  try {
+    credentials = resolveImageCredentials(providerKey);
+  } catch (err) {
+    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
   }
 
   try {
     const result = await runImageBatch({
-      apiKey,
+      credentials,
       opts,
       outDir: path.join(OUTPUT_DIR, 'images'),
       timeoutMs: Number(body.timeoutMs) || 180000,
@@ -876,42 +1055,43 @@ async function handleImage(body) {
   }
 }
 
-/** 多模型对比：{ prompt, models: ['seedream-4.0', ...], size, ratio, refImages } */
+/** 多模型对比：{ prompt, models: ['seedream-4.0', 'minimax-h3-image', ...], size, ratio, refImages }；支持跨厂商，逐模型各用各的凭证 */
 async function handleImageCompare(body) {
-  let provider;
-  try {
-    provider = resolveProvider(body.provider, 'image');
-  } catch (err) {
-    return { code: 400, body: { ok: false, error: err.message, code: err.code } };
-  }
   const keys = (Array.isArray(body.models) ? body.models : []).filter(Boolean).slice(0, 4);
   if (keys.length < 2) return { code: 400, body: { ok: false, error: '对比至少需要 2 个模型' } };
 
   let opts;
   try {
-    opts = normalizeImageOptions({
-      model: keys[0],
-      prompt: body.prompt || '',
-      size: body.size,
-      ratio: body.ratio,
-      n: 1,
-      ref: (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef),
-      watermark: body.watermark,
-    });
+    opts = normalizeImageOptions(
+      {
+        model: keys[0],
+        prompt: body.prompt || '',
+        size: body.size,
+        ratio: body.ratio,
+        n: 1,
+        ref: (Array.isArray(body.refImages) ? body.refImages : body.refImages ? [body.refImages] : []).map(localizeRef),
+        watermark: body.watermark,
+      },
+      { loose: true },
+    );
   } catch (err) {
     return { code: 400, body: { ok: false, error: err.message } };
   }
 
-  let apiKey;
-  try {
-    apiKey = resolveApiKey().key;
-  } catch (err) {
-    return { code: 400, body: { ok: false, error: err.message } };
-  }
+  const providerOf = (k) => {
+    try {
+      return resolveImageModel(k).provider || DEFAULT_PROVIDER;
+    } catch {
+      return DEFAULT_PROVIDER;
+    }
+  };
+  const credentialsFor = (providerKey) => resolveImageCredentials(providerKey);
+  const distinct = [...new Set(keys.map(providerOf))];
+  const providerKey = distinct.length === 1 ? distinct[0] : 'mixed';
 
   try {
     const result = await runImageCompare({
-      apiKey,
+      credentialsFor,
       opts,
       modelKeys: keys,
       outDir: path.join(OUTPUT_DIR, 'images'),
@@ -922,7 +1102,7 @@ async function handleImageCompare(body) {
       code: 200,
       body: {
         ok: true,
-        provider: provider.key,
+        provider: providerKey,
         ...result,
         files: result.files.map(wrap),
         groups: result.groups.map((g) => ({ ...g, files: g.files.map(wrap) })),
@@ -1051,6 +1231,76 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
         return;
       }
 
+      // 热重启：POST 一下即可让控制台换上新代码（改完 src 不用再点图标重开）。
+      // 顺序：先回 200 → 派一个脱离自身的中继（bin/relaunch.mjs）等端口释放后拉起新实例 → 本进程退出。
+      // 热重启：POST 一下即可让控制台换上新代码。
+      // 回 200 → 关旧监听 → detached 直接派生新 node → 旧进程当看门狗，轮询新进程 pid 在端口应答
+      // （最多 15s，失败重试一次），确认成功才退出。全程写 .relaunch.log，杜绝「旧的已死、新的没起」。
+      if (req.method === 'POST' && p === '/api/server/restart') {
+        const oldPid = process.pid;
+        sendJson(res, 200, { ok: true, pid: oldPid, restarting: true });
+        setTimeout(async () => {
+          const appRoot = path.join(HERE, '..');
+          const binEntry = path.join(appRoot, 'bin', 'ark.js');
+          const passArgs = process.argv.slice(2).filter((a) => a !== '--open');
+          const addr = server.address();
+          const port = addr && addr.port;
+          const logFile = path.join(process.cwd(), '.relaunch.log');
+          const log = (m) => {
+            try {
+              fs.appendFileSync(logFile, `${new Date().toISOString()} [${oldPid}] ${m}\n`);
+            } catch {}
+          };
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          log(`restart requested oldPid=${oldPid} port=${port} args=${JSON.stringify(passArgs)}`);
+          try {
+            server.closeAllConnections?.();
+          } catch {}
+          try {
+            server.close();
+          } catch {}
+          await sleep(150);
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            let childPid = 0;
+            try {
+              const child = spawn(process.execPath, [binEntry, ...passArgs], {
+                cwd: process.cwd(),
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+                env: process.env,
+              });
+              child.on('error', (e) => log(`attempt${attempt} spawn error: ${e && (e.stack || e.message)}`));
+              child.on('exit', (code, sig) => log(`attempt${attempt} child ${child.pid} exit code=${code} sig=${sig}`));
+              child.unref();
+              childPid = child.pid || 0;
+              log(`attempt${attempt} spawned child pid=${childPid}`);
+            } catch (e) {
+              log(`attempt${attempt} spawn threw: ${e && (e.stack || e.message)}`);
+            }
+            if (!childPid) {
+              await sleep(500);
+              continue;
+            }
+            for (let i = 0; i < 50; i++) {
+              await sleep(300);
+              try {
+                const r = await fetch(`http://127.0.0.1:${port}/api/state`, { signal: AbortSignal.timeout(800) });
+                const j = await r.json();
+                if (j && j.pid === childPid) {
+                  log(`child pid=${childPid} healthy on :${port}; old exits`);
+                  process.exit(0);
+                }
+              } catch {}
+            }
+            log(`attempt${attempt} child pid=${childPid} not healthy after 15s`);
+          }
+          log('restart FAILED: old process exits with 1');
+          process.exit(1);
+        }, 300);
+        return;
+      }
+
       if (req.method === 'POST' && p === '/api/config') {
         const body = await readBody(req);
         const cfg = readConfig();
@@ -1088,6 +1338,12 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
           'klingSecretKey',
           'minimaxApiKey',
           'runwayApiKey',
+          'zhipuApiKey',
+          'hunyuanApiKey',
+          'viduApiKey',
+          'siliconflowApiKey',
+          'xaiApiKey',
+          'bflApiKey',
         ];
         for (const f of extraSecretFields) {
           if (typeof body[f] === 'string' && body[f].trim()) {
@@ -1284,40 +1540,90 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
       }
 
       if (req.method === 'GET' && p === '/api/tasks') {
-        let apiKey;
+        const wantedStatus = url.searchParams.get('status') || '';
+        const pageSize = Number(url.searchParams.get('size')) || 20;
+        const warnings = [];
+        const merged = new Map();
+
+        // 1) 本地任务账本 + 内存任务：所有厂商（可灵/百炼/海螺/Runway/火山）先全部入列表
+        for (const rec of taskLedger.values()) merged.set(String(rec.id), ledgerRecordToTaskItem(rec));
+        for (const entry of tasks.values()) merged.set(String(entry.id), ledgerRecordToTaskItem(ledgerRecordOf(entry)));
+
+        // 2) 火山方舟远端列表：Key 无效或网络失败只记 warning，不再让整张列表报错
         try {
-          apiKey = resolveApiKey().key;
-        } catch (err) {
-          return sendJson(res, 400, { ok: false, error: err.message });
-        }
-        try {
-          const data = await listTasks({
-            apiKey,
-            status: url.searchParams.get('status') || undefined,
-            pageSize: Number(url.searchParams.get('size')) || 20,
-          });
-          const localMap = new Map(
-            scanLocalVideos(OUTPUT_DIR, PROJECT_DIR)
-              .filter((x) => x.taskId)
-              .map((x) => [x.taskId, x])
-          );
+          const apiKey = resolveApiKey().key;
+          const data = await listTasks({ apiKey, status: wantedStatus || undefined, pageSize });
           const rawItems = data.items || [];
-          const items = rawItems.map((it) => {
-            const loc = localMap.get(it.id);
-            return loc
-              ? { ...it, localFile: loc.relPath, localUrl: loc.url, localPath: loc.absPath }
-              : it;
-          });
+          for (const it of rawItems) {
+            const prev = merged.get(String(it.id)) || {};
+            merged.set(String(it.id), {
+              ...it,
+              provider: it.provider || prev.provider || DEFAULT_PROVIDER,
+              model: it.model || prev.model || null,
+              resolution: it.resolution || prev.resolution || null,
+              ratio: it.ratio || prev.ratio || null,
+              draft: Boolean(it.draft ?? prev.draft),
+              created_at: it.created_at || prev.created_at || 0,
+              localUrl: prev.localUrl,
+              localFile: prev.localFile,
+              localPath: prev.localPath,
+            });
+          }
           // 顺手异步把 24 小时内尚未落盘的云端成功成片拉到本地永久保存（不阻塞当前响应）
           syncCloudVideosToLocal({ apiKey, items: rawItems }).catch(() => {});
-          return sendJson(res, 200, { ok: true, items, archiving: [...archivingTasks] });
         } catch (err) {
-          return sendJson(res, 502, { ok: false, error: err.message });
+          warnings.push('火山方舟任务列表不可用：' + String(err.message || err).split('\n')[0]);
         }
+
+        // 3) 可灵远端列表（v1 只读列表接口；新版 /tasks 不支持罗列）
+        try {
+          const klingCreds = resolveProviderCredentials('kling').values;
+          const k = await listKlingTasks({ credentials: klingCreds, pageSize, kinds: ['text2video', 'image2video', 'omni-video'] });
+          for (const it of k.items) {
+            const prev = merged.get(String(it.id)) || {};
+            merged.set(String(it.id), {
+              ...it,
+              model: prev.model || it.model || null,
+              resolution: prev.resolution || it.resolution || null,
+              ratio: prev.ratio || it.ratio || null,
+              draft: prev.draft ?? it.draft ?? false,
+              created_at: it.created_at || prev.created_at || 0,
+              // 远端已成功但没有本地账本信息时也保留，前端点开可走云端链接
+            });
+          }
+          if (k.errors.length) {
+            warnings.push('可灵任务列表部分不可用：' + k.errors.map((e) => `${e.kind}: ${String(e.error).split('\n')[0]}`).join('; '));
+          }
+        } catch (err) {
+          warnings.push('可灵任务列表不可用：' + String(err.message || err).split('\n')[0]);
+        }
+
+        const localMap = new Map(
+          scanLocalVideos(OUTPUT_DIR, PROJECT_DIR)
+            .filter((x) => x.taskId)
+            .map((x) => [String(x.taskId), x]),
+        );
+        const items = [...merged.values()]
+          .filter((it) => it && it.id && (!wantedStatus || it.status === wantedStatus))
+          .sort((a, b) => (b.created_at || 0) - (a.created_at || 0))
+          .slice(0, Math.max(pageSize, 20))
+          .map((it) => {
+            const loc = localMap.get(String(it.id));
+            return loc ? { ...it, localFile: loc.relPath, localUrl: loc.url, localPath: loc.absPath } : it;
+          });
+        return sendJson(res, 200, { ok: true, items, archiving: [...archivingTasks], warnings });
       }
 
       if (req.method === 'DELETE' && p.startsWith('/api/task/')) {
         const id = decodeURIComponent(p.slice('/api/task/'.length));
+        const ledRec = taskLedger.get(String(id));
+        if (ledRec && (ledRec.provider || DEFAULT_PROVIDER) !== DEFAULT_PROVIDER) {
+          // 非火山厂商：只移除本地账本记录（不调用远端删除接口）
+          taskLedger.delete(String(id));
+          tasks.delete(String(id));
+          persistTaskLedger();
+          return sendJson(res, 200, { ok: true, id, localOnly: true });
+        }
         let apiKey;
         try {
           apiKey = resolveApiKey().key;
@@ -1337,6 +1643,7 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
       if (req.method === 'GET' && p.startsWith('/api/task/')) {
         const id = decodeURIComponent(p.slice('/api/task/'.length));
         let entry = tasks.get(id);
+        if (!entry) entry = taskLedger.get(String(id)) || null;
         if (!entry) {
           const existing = findLocalVideoByTaskId(OUTPUT_DIR, PROJECT_DIR, id);
           if (existing) {
@@ -1555,6 +1862,7 @@ export function startServer({ port = 5173, host = '127.0.0.1', open = false } = 
       try {
         await listenOn(target);
         banner(target);
+        resumeTaskLedgerOnStart();
         // 启动后扫描本地成片并异步抢救云端 24 小时内未落盘成片；之后每 15 分钟静默巡检一次（仅 GET + 下载，绝不 POST）
         const runBgSync = () => {
           try {

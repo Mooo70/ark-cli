@@ -201,7 +201,11 @@ ark ui            # 默认 http://127.0.0.1:5173
 ark ui --open     # 启动后自动用默认浏览器打开
 ```
 
-**Windows 双击就能用**：项目根目录的 `start-ui.bat`，固定 5299 端口、自动开浏览器，关窗口即停止。
+**Windows 双击就能用**：项目根目录的 `start-ui.bat`，固定 18080 端口、自动开浏览器，关窗口即停止。任务栏/桌面的 **Ark 工作台 A 图标**（`launch-workbench.vbs`，纯 ASCII）每次点击都会：结束旧的 `ark.js ui` node 进程 → 用最新代码重启 → 等 18080 就绪后打开浏览器。启动失败会弹提示框，改用 `start-ui.bat` 看黑窗口报错。
+
+**热重启（不用点图标）**：服务已就绪时，`POST http://127.0.0.1:18080/api/server/restart` 即可让控制台原地换上新代码——旧进程先回 200，关掉旧监听后 detached 直接派生新 node，自己留作看门狗轮询 `/api/state` 的 `pid` 确认新进程健康（约 1s，失败重试一次）才退出；日志 `.relaunch.log`。浏览器 Ctrl+F5 就生效（`--open` 被过滤，不会多开标签页）。改 `web/index.html` 连热重启都不用，刷新即生效（每次请求读盘）。
+
+> 维护者注意：**不要用工具会话（PowerShell Start-Process / 后台 Bash）给用户起常驻服务**——这类子进程随会话结束被回收，用户刷新就会 `ERR_CONNECTION_REFUSED`。服务由用户会话里的 A 图标 / `start-ui.bat` 启动后，改 `src/` 走 `POST /api/server/restart` 热重启（新进程是旧服务在用户会话里派生的，不随工具会话回收），不要杀进程另起；只有服务没在跑时才请用户点图标。
 
 **重复启动会复用已有实例，不再偷偷换端口**：如果目标端口上已经有一个 ark 控制台在跑，第二次启动只打印它的地址、pid 和模型数量，然后退出——
 不会再起第二个进程，也不会把浏览器带到另一个端口上。
@@ -209,7 +213,7 @@ ark ui --open     # 启动后自动用默认浏览器打开
 > 这条是踩过坑的：旧版本遇到端口占用会静默 `+1` 并打开浏览器，结果是"浏览器里是新前端、服务端跑的是旧代码"，
 > 页面上怎么看都少一个模型，实际是连到了另一个进程。现在端口被占用只有两种结果：**复用**（占用者是 ark）或**明确提示换端口**（占用者是别的程序）。
 
-页面左侧「运行状态」卡片里有一行 **实例**：`127.0.0.1:5299 · pid 127700 · 14:24 启动`。
+页面左侧「运行状态」卡片里有一行 **实例**：`127.0.0.1:18080 · pid 127700 · 14:24 启动`。
 看到它就能确认自己连的是哪个进程；模型没更新时先看这行，比翻代码快。
 
 控制台是本地服务，不是网页托管：**每次用之前要先把它启动起来**，退出终端（或关掉那个黑窗口）服务就停了，再访问会显示无法连接。
@@ -238,7 +242,7 @@ ark ui --open     # 启动后自动用默认浏览器打开
 
 ## 无限画布
 
-控制台首页左侧「打开画布 →」，或直接访问 `http://127.0.0.1:5299/canvas`。同一个 `ark ui` 服务，同一份 `src/`，不用另开进程。
+控制台首页左侧「打开画布 →」，或直接访问 `http://127.0.0.1:18080/canvas`。同一个 `ark ui` 服务，同一份 `src/`，不用另开进程。
 
 画布是**编排层**：生图节点调 `POST /api/image`（同步），视频节点调 `POST /api/video` 拿任务 ID 后轮询 `GET /api/task/:id`。参数校验、计费、落盘全走和 CLI 完全相同的代码，不会出现"终端能跑、页面跑不了"。
 
@@ -279,83 +283,97 @@ ark ui --open     # 启动后自动用默认浏览器打开
 > 本地视频走 base64 会撑爆 64MB 上限，正确做法是先传到对象存储（火山 TOS / OSS / 任意图床）拿公网直链。
 > Seedance 2.5 不支持含真人人脸的参考图/视频。
 
-## 生图（Seedream）
+## 生图（多厂商：Seedream / 百炼 / 海螺 / 可灵 / Runway / 智谱 / 混元 / Vidu / 硅基流动 / Grok / Flux）
 
-视频页是「提交任务 → 轮询 → 下载」，生图是**同步接口**：一次请求等到图，没有任务 ID、不用轮询。
+方舟、百炼、海螺、智谱、混元、硅基流动、Grok 是**同步接口**（一次请求等到图）；可灵、Runway、Vidu、Flux（Black Forest Labs）是**异步任务**（提交后轮询），但对外都走同一套 `ark image` 与 `/api/image`，产物统一落到 `output/images/`。
 
 ```bash
-# 文生图
+# 方舟 Seedream（默认）
 ark image "一只绿色奶蛙玩偶，纯白背景，柔和顶光，产品摄影" --size 2K --ratio 1:1
-ark image "同上" --size 2K --ratio 9:16        # 1152x2048，竖屏
 ark image "四种配色的奶蛙" -n 4               # 连发 4 次，实打实 4 张
-
-# 图生图（给参考图就自动走，不用切模式）
 ark image "保持造型，把背景换成浅灰渐变" --ref ./奶蛙.png
-ark image "把图1的服装换成图2的" --ref a.png --ref b.png
 
-# 多模型对比：同一提示词并行调多个模型，各出 1 张
-ark image "奶蛙玩偶，纯白背景" --compare seedream-4.0,seedream-4.5 --size 1K
+# 其他厂商（先在网页「设置 → 多厂商 API 密钥」或 ark config set 配好 Key）
+ark image "一只红苹果" -m qwen3pro --size 1K --ratio 1:1        # 阿里云百炼 Qwen-Image 3.0 Pro
+ark image "手办模型" -m wan2.7-image-pro --size 2K              # 通义万相 2.7 Image Pro
+ark image "把苹果换成青苹果" -m h3image -r ./apple.jpg --size 1K  # 海螺 H3-Image（图生图）
+ark image "电影海报" -m kling-image-4.0 --size 2K --ratio 1:1   # 可灵 Image 4.0（2K/4K/8K）
+ark image "霓虹街景" -m runway-gen4-image --size 1080p --ratio 16:9
 
-# 只拼请求体，不发请求也不花钱
-ark image "测试" --dry-run
+# 新增五厂
+ark image "中文标题海报" -m glm-image --size 1.5K --ratio 3:4    # 智谱 GLM-Image（纯文生图，中文排版）
+ark image "透明素材" -m hyimage --size 2K                       # 腾讯混元 Hy-Image 3.5（可带 1–5 张参考图）
+ark image "分镜首帧" -m viduq2 --size 2K --ratio 21:9           # 生数 Vidu Q2 Image（异步，最多 7 张参考图）
+ark image "一只橘猫" -m kolors --size 1K --ratio 3:4             # 硅基流动 可图 Kolors（免费，1:1/3:4/9:16/1:2）
+ark image "赛博城市" -m grok --size 2K --ratio 16:9             # xAI Grok Imagine 2.0（需代理）
+
+# Black Forest Labs Flux（异步轮询，需代理 + bfl-key）
+ark image "法式插画少女" -m flux --size 2K --ratio 3:4          # FLUX 3.1 Image（最多 10 张参考图）
+ark image "分镜草稿" -m klein --size 1K --ratio 16:9            # FLUX 3 Image Klein（≈¥0.06/张，草稿）
+
+# 多模型对比可跨厂商（每个模型各用自己的凭证与合法尺寸）
+ark image "奶蛙玩偶" --compare seedream-5.5,qwen3pro,h3image --size 1K --ratio 1:1
+
+# 只打印真实 endpoint / headers / body，不发请求也不花钱
+ark image "测试" -m kling-image-4.0 --size 2K --dry-run
 ```
 
 | 参数 | 说明 |
 |---|---|
-| `-m, --model` | `seedream-4.0`（默认）\| `4.5` \| `5.0-flash` \| `5.0-lite` \| `5.0-pro` \| 完整 Model ID |
-| `--size` | `1K` / `1.5K` / `2K`（默认）/ `3K` / `4K`，按模型能力；也可直接写 `2048x1152` |
-| `--ratio` | `1:1`（默认）/ `3:4` / `4:3` / `9:16` / `16:9` / `3:2` / `2:3`，只用来折算短边像素 |
-| `-n, --n` | 1–15；>1 时**按张连发**（平台一次只保证 1 张），耗时线性增加 |
-| `--compare` | 多模型对比，逗号分隔，至少 2 个；未开通的模型会单独报失败，不影响其他 |
-| `-r, --ref` | 参考图，可重复，≤14 张，单张 ≤10MB |
-| `--watermark` | 加「AI生成」水印 |
+| `-m, --model` | `seedream-4.0`（默认）\| `5.5` \| `flash` \| `pro` \| `qwen3pro` \| `wan2.7-image-pro` \| `h3image` \| `kling-image-4.0` \| `kling-o1` \| `runway-gen4-image` \| `glm-image` \| `cogview-4` \| `cogview-3-flash` \| `hyimage` \| `hyimage30` \| `viduq2` \| `zimage` \| `zimageturbo` \| `qwenimage` \| `kolors` \| `grok` \| `flux` \| `klein` \| 完整 Model ID |
+| `--size` | 按模型：`1K` / `1.5K` / `2K`（多数默认）/ `4K` / `8K` / `1080p`；也可直接写 `2048x1152` |
+| `--ratio` | 按模型：`1:1`（默认）/ `3:4` / `4:3` / `9:16` / `16:9` / `3:2` / `2:3` / `21:9` / `auto`（可灵） |
+| `-n, --n` | 张数；>1 时按张连发（每次请求 1 张），耗时线性增加 |
+| `--compare` | 多模型对比，逗号分隔，至少 2 个，可跨厂商；失败的模型单独报错不影响其他 |
+| `-r, --ref` | 参考图，可重复；上限按模型（方舟 10–14 / 百炼 3–10 / 海螺 16 / 可灵 10 / Runway 3 / 混元 3–5 / Vidu 7 / Grok 1；智谱与 Z-Image/Kolors 不支持） |
+| `--format` | 按模型：`jpeg` / `png` / `webp` |
+| `--watermark` | 加「AI生成」水印（方舟 / 百炼 / 智谱；硅基流动默认发 `X-Enable-Watermark: 0` 关掉平台强制角标，勾选才发 `1`） |
 | `-o, --out` | 落盘目录，默认 `./output/images` |
 
-**尺寸怎么来的**：档位是「长边」，短边按比例折算，再夹到官方允许的像素区间（1280x720 ~ 4096x4096）。
-所以 `1K + 9:16` 不会给你 576x1024，会自动放大到 720x1280。
+### 模型与价格（元/张，参考）
 
-| 模型 | 元/张 | 尺寸档 | 输出格式 | 组图 |
+| 厂商 | 模型 | 档位 | 价格 | 备注 |
 |---|---|---|---|---|
-| `seedream-4.0` | 0.20 | 1K/2K/4K | jpeg | ✅ |
-| `seedream-4.5`（已下线） | 0.25（EOS 2026-11-24） | 2K/4K | jpeg | ✅ |
-| `seedream-5.0-flash` | 0.12 | 1K/1.5K/2K | png/jpeg | ❌ |
-| `seedream-5.0-lite`（已下线） | 0.22（EOS 2026-11-24） | 2K/3K/4K | png/jpeg | ✅ |
-| `seedream-5.0-pro` | 0.30 起 | 1K/1.5K/2K | png/jpeg | ❌ |
-| `seedream-5.5` | 0.13 起 + 输入图 0.05/张 | 1K/1.5K/2K | png/jpeg | ❌ |
+| 方舟 | `seedream-4.0` / `5.5` / `5.0-flash` / `5.0-pro` | 1K–4K | 0.20 / 0.13 起 / 0.12 / 0.30 起 | 4.5 与 5.0-lite 已下线移除；5.5 输入图 0.05/张 |
+| 百炼 | `qwen-image-3.0-pro` | 1K / 2K | 0.25 / 0.50 | ✓ 实测可用 |
+| 百炼 | `qwen-image-3.0` / `2.1-pro` / `2.1-turbo` | 1K / 2K | 0.18 / 0.25 / 0.10 | 当前 Token Plan Key 报 404，需标准百炼 Key |
+| 百炼 | `wan2.7-image` / `wan2.7-image-pro` | 1K / 2K | 0.20 / 0.50 | ✓ 实测可用 |
+| 海螺 | `minimax-h3-image` / `-highspeed` | 1K / 2K / 4K | 0.14·0.15·0.45 / 0.23·0.24·0.86 | ✓ 文生图与 edits 均可用 |
+| 可灵 | `kling-image-4.0` | 2K / 4K / 8K | 0.45 / 0.67 / 1.12 + 参考图 0.02 | ✓ 实测可用 |
+| 可灵 | `kling-image-3.0-omni` / `kling-image-o1` / `kling-image-3.0` | 1K–4K | 0.20 起 | Omni / O1 实测可用；3.0 未真机验证 |
+| Runway | `runway-gen4-image` / `runway-gen4-image-turbo` | 1080p | 0.58 / 0.14 | Key 有效但账户积分不足；Turbo 必须带 1–3 张参考图 |
+| 智谱 | `glm-image` / `cogview-4` | 1K–2K / 1K | 0.10 / 0.06 | 纯文生图，单张；需新配 `zhipu-key` |
+| 智谱 | `cogview-3-flash`（别名 `cogview3flash`） | 1K | **0（免费）** | 智谱免费文生图；配好 `zhipu-key` 后可零成本验证链路 |
+| 混元 | `hunyuan-image-3.5` / `hunyuan-image-3.0` | 1K–2K / 1K | 0.20 / 0.15（估算） | TokenHub，同步单张；需新配 `hunyuan-key` 并开视觉模型后付费 |
+| Vidu | `vidu-image-q2` | 1080p / 2K / 4K | 0.1875 / 0.25 / 0.3125 | 异步任务，0–7 张参考图；需新配 `vidu-key` |
+| 硅基流动 | `qwenimage` | 1K / 1.5K / 2K | 0.30 | 1K 档按官方推荐 7 尺寸（最大 1664x928）；1.5K/2K 按比例自定义（≤2048）；代金券可抵（以结算为准） |
+| 硅基流动 | `zimage` / `zimageturbo` | 1K / 2K | 0.30 / 0.10 | Z-Image 全容量版（支持 CFG / 负向词）/ Turbo 实测 ✓（1K 16:9→1280x720）；允许自定义 `image_size`，上限 2048² |
+| 硅基流动 | `kolors` | 1K（固定 5 尺寸） | 0 | 实测 ✓ 免费（**账户余额必须 ≥0**，无 4:3/16:9） |
+| xAI | `grok-imagine-image-2.0` | 1K / 2K | ≈0.29 / ≈0.43 + 参考图 ≈0.07 | 需新配 `xai-key` 且需代理 |
+| Black Forest Labs | `flux-3.1-image`（别名 `flux`） | 1K / 2K / 4K | 0.22 / 0.43 / 2.02 起（按像素档，$0.030–0.280） | 异步轮询；最多 10 张参考图；需 `bfl-key` 且需代理；2026-12-31 前官方自动 25% off |
+| Black Forest Labs | `flux-3-image-klein`（别名 `klein`） | 1K / 2K / 4K | 0.06 / 0.10 / 0.26（$0.009 / 0.014 / 0.036） | 5.6B 开源版，草稿 / 批量试稿首选；异步轮询 |
 
-**`seedream-5.5` 的计费与其他型号不同**：输入参考图每张 0.05 元，输出图按像素分三档
-（≤261 万像素 0.13 / ≤463 万 0.23 / ≤830 万 0.52）。`2K + 1:1` 是 2048x2048，按 0.23 计。
-最多 10 张参考图。
+**尺寸怎么来的**：方舟/百炼的档位是「长边」，短边按比例折算，再夹到像素区间（1280x720 ~ 4096x4096）；海螺传 `aspect_ratio` + `area`；可灵传 `resolution`；Runway 固定 1080p 按像素比例映射；智谱按 32 对齐、混元按 16 对齐并带面积上限；Vidu 直接传 `resolution`；硅基流动按模型：Kolors 固定 5 个 1K 白名单（只有 1024x1024/960x1280/768x1024/720x1440/720x1280，**没有 4:3 / 16:9**）；Qwen-Image 的 `1K` 档用官方推荐 7 尺寸（1328x1328 / 1664x928 / 928x1664 / 1472x1140 / 1140x1472 / 1584x1056 / 1056x1584），`1.5K`/`2K` 档按比例自定义；Z-Image / Z-Image Turbo 直接按比例传宽高（CN 站不校验任意 `image_size`，官方总像素上限 2048×2048）。传错触发 400 时会自动读报错里的白名单换最近比例重试一次（400 不计费）；Grok 的 1K/2K 映射为 `resolution: 1k/2k`。**注意：硅基流动 CN 站 2026-12 已无 FLUX / Kontext 系列**（`/v1/models` 实测只有 Z-Image、Z-Image-Turbo、Qwen-Image 系、Kolors、MOSS-Image），文档站列的是国际站/旧清单，接之前先用 `/v1/models` 核一次。
 
-**5.0 的三条线是独立产品，不是同一模型的档位**：flash 最快最便宜（0.12），pro 画质优先（0.30 起），lite 支持组图。
-Model ID 也完全不同（`-5-0-flash-260915` / `-5-0-pro-260628` / `-5-0-260128`），别互相套。
+**参考图**：本地文件会自动转成 base64/dataURL。百炼不能用内网/OSS 加速地址（会报 internal address）；海螺 edits 支持 data URI（总数 ≤16 张）；可灵 `refer_image` 用 dataURL 最稳；Runway 支持 HTTPS 或 ≤5MB data URI；混元 3.5 走 `messages` 的 `image_url`（≤5 张）；Vidu `images`（≤7 张）；Grok 带参考图自动改走 `/v1/images/edits`；Flux（BFL）`images` 数组（≤10 张，单张 ≤20MB）；硅基流动的 Z-Image 系 / Kolors 为纯文生图，不接受参考图。
 
-输入图不计费，只按实际输出的张数算（例外：`seedream-5.5` 的输入图每张 0.05 元）。
-
-**实测踩到的坑**（真机验证，不是推测）：
+**Seedream 实测踩到的坑**：
 
 1. `doubao-seedream-4-0-250828` 已下线 → 404；当前主线是 `doubao-seedream-4-0-20260415`。
-2. **接口会静默忽略不认识的参数**——塞一个 `__bogus_param__` 照样 200 出图。所以「不报错」不等于「生效」，
-   任何参数只能靠结果验证。据此实测：
-   - `seed`：同 seed 连发两次，图片 sha256 完全不同 → **不可复现，别指望用 seed 锁构图**。
-   - `sequential_image_generation` / `max_images`：新旧写法都只返回 1 张 → 张数改成**客户端连发**。
-   - `output_format`：4.0 直接 400 `not supported by the current model`；png 只有 5.0 系列支持。
-3. **`sequential_image_generation` 对 5.0 pro / flash 是硬错误**：连 `"disabled"` 都不接受，返回
-   `400 ... is not supported by the current model`。`buildImagePayload` 已按模型能力决定是否带这个字段。
-4. **开通状态 ≠ 模型存在**：控制台显示「已开通」只代表账号有权限，本地模型表里没有就不会出现在下拉。
-   补一条 `models.js`，或直接在下拉里选「＋ 自定义 Model ID」填完整 ID 临时用。
+2. 接口**静默忽略不认识的参数**，所以「不报错」不等于「生效」：`seed` 不可复现；`max_images` 实际只回 1 张（张数靠客户端连发）；`output_format: png` 只有 5.0 系列支持。
+3. **`sequential_image_generation` 对 5.0 pro / flash 是硬错误**：连 `"disabled"` 都不接受，必须整段省略；`buildImagePayload` 已按 `model.group` 控制。
+4. **404 的模型会被记住**：网页下拉标「未开通」并自动切可用模型（localStorage `ark.image.unavailable.v1`）；成功一次后标记自动消失。
 
-**404 的模型会被记住**：网页里某个模型报 404 后，下拉框会标上「未开通」并自动切到可用模型，
-标记存在浏览器 `ark.image.unavailable.v1`，下次打开还在；等真的开通了、成功出一次图，标记自动消失。
-所以看到 404 不用去翻文档猜，直接去控制台开通或换模型即可。
+网页另一半：`ark ui` 顶部「生图」tab，参数与 CLI 一致，另外还有：
 
-网页另一半：`ark ui` 打开后点顶部「生图」tab，参数与 CLI 一致，另外还有：
-
+- **厂商 chips**：全部 / 火山 / 百炼 / 可灵 / 海螺 / Runway / 智谱 / 混元 / Vidu / 硅基流动 / Grok / Flux，按厂商过滤模型下拉（绿点=已配 Key，灰点=未配）；比例与尺寸档随后切换
 - **提示词模板**：独立存一套（`ark.templates.image.v1`），和视频模板互不干扰
 - **三种传图方式**：按钮选文件、`Ctrl+V` 直接贴剪贴板、把图拖进参考图格
-- **产物三连**：每张图下方可「以此为参考」继续改、「用作视频首帧」、「用作视频参考图」（后两个自动切到视频页并填好槽位）
-- **多模型对比**：勾 2–4 个模型并行出图，横向比效果（未开通的会单独标失败）
-- **历史记录**：提示词 + 模型 + 尺寸 + 张数 + 费用，点一条即可回填重跑
+- **产物三连**：每张图下方可「以此为参考」继续改、「用作视频首帧」、「用作视频参考图」
+- **多模型对比**：勾 2–4 个模型并行出图（可跨厂商），未开通/失败会单独标注
+- **历史记录**：提示词 + 模型 + 尺寸 + 张数 + 费用 + 当次成图；点一条会回填参数并把右侧图廊切回当时那批图（多模型对比按模型分组回放；改版前的旧记录只存参数，点它仍只回填）
+
+更细的厂商路由、鉴权域名与真机验证记录见 `docs/skill/references/image-generation.md`。
 
 **视频页代码未改动**，两套逻辑互不影响。
 
@@ -439,7 +457,7 @@ ark-cli/
 │   ├── probe.js        # 参考视频预检（调 ffprobe，按官方限制判断）
 │   └── server.js       # ark ui 的本地 HTTP 服务（零依赖）
 ├── web/index.html      # 网页控制台（单文件，无构建）
-├── start-ui.bat        # Windows 双击启动控制台（5299 端口 + 自动开浏览器）
+├── start-ui.bat        # Windows 双击启动控制台（18080 端口 + 自动开浏览器）
 ├── docs/
 │   ├── seedance-2-5.md # 官方文档摘要（视频，给 AI 读的）
 │   ├── seedream.md     # 官方文档摘要（生图，给 AI 读的）

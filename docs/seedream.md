@@ -22,9 +22,7 @@
 | 模型 | Model ID | 分辨率 | 格式 | 组图 | 元/张 |
 |---|---|---|---|---|---|
 | Seedream 4.0 | `doubao-seedream-4-0-20260415` | 1K / 2K / 4K | jpeg | ✅ | 0.20 |
-| Seedream 4.5（已下线） | `doubao-seedream-4-5-251128` | 2K / 4K | jpeg | ✅ | 0.25（EOS 2026-11-24） |
 | Seedream 5.0 flash | `doubao-seedream-5-0-flash-260915` | 1K / 1.5K / 2K | png / jpeg | ❌ | 0.12 |
-| Seedream 5.0 lite（已下线） | `doubao-seedream-5-0-260128`（别名 `doubao-seedream-5-0-lite-260128`） | 2K / 3K / 4K | png / jpeg | ✅ | 0.22（EOS 2026-11-24） |
 | Seedream 5.0 pro | `doubao-seedream-5-0-pro-260628` | 1K / 1.5K / 2K | png / jpeg | ❌ | 0.30 起 |
 | Seedream 5.5 | `doubao-seedream-5-5-261028` | 1K / 1.5K / 2K | png / jpeg | ❌ | 0.13 起 + 输入图 0.05/张 |
 
@@ -34,8 +32,8 @@
   图层拆分（1 底图 + 99 图层）与富文本 OCR。本工具未封装后两项。
 - 5.5 的像素上限是 2880x2880（830 万），比其他型号的 4096x4096 小；只有 1K/1.5K/2K 档所以不受影响。
 
-- **5.0 是三条独立产品线**，不是同一模型的档位。flash 主打速度与成本（0.12，最快），pro 主打画质（0.30 起），lite 支持组图。
-- 官方第十批下线公告明确 `lite`（`doubao-seedream-5-0-260128`）与 `4.5`（`doubao-seedream-4-5-251128`）已于 **2026-11-24 14:00 正式下线（EOS）** 且不自动迁移，建议改用 `5.5` 或 `5.0-pro`；`4.0` 的旧 ID `doubao-seedream-4-0-250828` 已 404，主线是 `-20260415`。
+- **5.0 是三条独立产品线**，不是同一模型的档位。flash 主打速度与成本（0.12，最快），pro 主打画质（0.30 起），原 lite 支持组图但已下线。
+- 官方第十批下线公告明确 `lite`（`doubao-seedream-5-0-260128`）与 `4.5`（`doubao-seedream-4-5-251128`）已于 **2026-11-24 14:00 正式下线（EOS）** 且不自动迁移，建议改用 `5.5` 或 `5.0-pro`；**这两个型号已从 `IMAGE_MODELS` 移除**。`4.0` 的旧 ID `doubao-seedream-4-0-250828` 已 404，主线是 `-20260415`。
 - 5.0 pro / flash 的「图层拆分」（1 底图 + 16 图层）与 `sequential_image_generation` 组图不是一回事，别混。
 - 价格按输出张数计，输入参考图不计费（**例外：5.5 的输入图每张 0.05 元**）。
 
@@ -79,3 +77,7 @@
 新开通的模型要在 `src/models.js` 的 `IMAGE_MODELS` 补一条；临时用可以在网页选「＋ 自定义 Model ID」直接填 ID。
 
 404 的三种可能：ID 写错 / 没开通 / 已下线。错误文案不区分，提示里要把三种都写出来。
+
+## 7. 多厂商生图
+
+`IMAGE_MODELS` 目前共 18 个模型：方舟 4 个 Seedream + 百炼 6 + 海螺 2 + 可灵 4 + Runway 2。非方舟厂商的路由、鉴权、异步轮询与真机验证状态见 `docs/skill/references/image-generation.md` 与 `docs/skill/references/api-facts.md`。本文只覆盖方舟 Seedream 的细节。

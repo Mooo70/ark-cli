@@ -893,6 +893,12 @@
     border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--accent-ring);
   }
+  /* 密钥遮罩：用 text 输入框 + 视觉遮罩代替 type="password"，
+     避免浏览器把设置页识别成登录表单而弹出「保存的密码」。 */
+  input.masked {
+    -webkit-text-security: disc;
+    text-security: disc;
+  }
 
   .param-rows {
     display: flex;
@@ -1069,9 +1075,11 @@
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
   button.primary {
-    flex: 1;
+    flex: 1 1 auto;
+    min-width: 132px;
     height: 44px;
     background: var(--accent);
     border: 0;
@@ -1081,6 +1089,7 @@
     font: 600 14.5px/1 var(--font-sans);
     letter-spacing: -0.01em;
     cursor: pointer;
+    white-space: nowrap;
     box-shadow: 0 4px 14px rgba(0, 122, 255, 0.28);
     transition: background-color .15s ease, transform .1s ease, box-shadow .15s ease;
   }
@@ -2234,7 +2243,7 @@
         <div>
           <div class="card-head" style="margin-bottom:8px">
             <h2 class="card-title">生图提示词</h2>
-            <span class="card-sub">Seedream · 同步直出</span>
+            <span class="card-sub" id="imgStageSub">多厂商 · 同步/异步出图</span>
           </div>
 
           <div class="prompt-shell">
@@ -2281,6 +2290,13 @@
 
         <!-- 生图核心参数 -->
         <div class="param-rows">
+          <div class="param-row top-align">
+            <span class="param-lbl">厂商</span>
+            <div class="param-ctrl">
+              <div class="chips" id="imgProviderChips"></div>
+            </div>
+          </div>
+
           <div class="param-row top-align">
             <span class="param-lbl">模型</span>
             <div class="param-ctrl">
@@ -2366,7 +2382,7 @@
           <div class="filmstrip-head">
             <h3>生图历史</h3>
             <div style="display:flex;align-items:center;gap:8px">
-              <span class="hint" id="imgHistHint">点一条回填参数</span>
+              <span class="hint" id="imgHistHint">点一条回填参数并显示当时成图</span>
               <button class="side-head-btn" id="imgHistClear" type="button">清空</button>
             </div>
           </div>
@@ -2417,8 +2433,8 @@
         <div id="akBlock" style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--line-2)">
           <button class="ghost" id="akToggle" type="button" style="width:100%">配置 Access Key 才能查余额</button>
           <div id="akForm" style="display:none;margin-top:8px">
-            <input id="akInput" type="text" placeholder="Access Key（AKLT…）" style="margin-bottom:6px" />
-            <input id="skInput" type="password" placeholder="Secret Key" style="margin-bottom:6px" />
+            <input id="akInput" type="text" autocomplete="off" placeholder="Access Key（AKLT…）" style="margin-bottom:6px" />
+            <input id="skInput" type="text" class="masked" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true" placeholder="Secret Key" style="margin-bottom:6px" />
             <button class="ghost" id="akSave" type="button" style="width:100%">保存并查询</button>
             <div class="priceline" style="margin-top:8px;line-height:1.6">
               <a href="https://console.volcengine.com/iam/keymanage" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">→ 打开火山「访问密钥」管理页</a>
@@ -3563,6 +3579,12 @@ function renderMultiProviderSettings() {
     klingSecretKey: { label: '可灵 Secret Key', placeholder: 'Kling Secret Key', type: 'password' },
     minimaxApiKey: { label: 'MiniMax API Key', placeholder: 'eyJ…（海螺开放平台）', type: 'password' },
     runwayApiKey: { label: 'Runway API Secret', placeholder: 'key_…（Runway Developer）', type: 'password' },
+    zhipuApiKey: { label: '智谱 BigModel API Key', placeholder: '智谱开放平台 API Key（bigmodel.cn）', type: 'password' },
+    hunyuanApiKey: { label: '腾讯混元 TokenHub API Key', placeholder: 'TokenHub 控制台创建的 API Key（混元 3.5 需先开视觉模型后付费）', type: 'password' },
+    viduApiKey: { label: '生数 Vidu API Key', placeholder: 'vda_…（platform.vidu.cn）', type: 'password' },
+    siliconflowApiKey: { label: '硅基流动 API Key', placeholder: 'sk-…（cloud.siliconflow.cn）', type: 'password' },
+    xaiApiKey: { label: 'xAI Grok API Key', placeholder: 'xai-…（console.x.ai，需代理）', type: 'password' },
+    bflApiKey: { label: 'Black Forest Labs API Key（Flux）', placeholder: 'bf_…（dashboard.bfl.ai，需代理）', type: 'password' },
   };
   const extras = providers.filter((p) => p.key !== 'volcengine');
   box.innerHTML = extras.map((p) => {
@@ -3574,7 +3596,10 @@ function renderMultiProviderSettings() {
       const meta = fieldLabels[f] || { label: f, placeholder: f, type: 'password' };
       const hint = p.fields?.[f]?.hint;
       const inputType = meta.type || 'password';
-      return `<input type="${inputType}" data-cred-field="${escapeHtml(f)}" placeholder="${escapeHtml(hint ? `已配置（${hint}），留空保持不变` : meta.placeholder)}" style="width:100%;margin-top:5px;font-size:12px" />`;
+      // 不用 type="password"：浏览器会把本页识别成登录表单并弹「保存的密码」。
+      // 改用 text + .masked 做视觉遮罩，同时关掉自动填充。
+      const maskAttr = inputType === 'password' ? ' class="masked" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" data-lpignore="true" data-1p-ignore="true"' : ' autocomplete="off"';
+      return `<input type="${inputType === 'password' ? 'text' : inputType}"${maskAttr} data-cred-field="${escapeHtml(f)}" placeholder="${escapeHtml(hint ? `已配置（${hint}），留空保持不变` : meta.placeholder)}" style="width:100%;margin-top:5px;font-size:12px" />`;
     }).join('');
     const link = p.consoleUrl
       ? `<a href="${escapeHtml(p.consoleUrl)}" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none;font-size:11px">获取 Key →</a>`
@@ -3618,6 +3643,10 @@ async function saveMultiProviderConfig() {
     renderProviderChips();
     renderMultiProviderSettings();
     renderChips();
+    if (Array.isArray(s.imageModels)) imgModels = s.imageModels;
+    renderImgProviderChips();
+    renderImgModelOptions();
+    if (imgModels.length) renderImageForm();
     log('多厂商配置已保存', 'ok');
   } catch (err) {
     if (msg) msg.textContent = '保存失败：' + err.message;
@@ -3659,7 +3688,7 @@ async function loadState() {
   await loadProjects();
   await loadLocalVideos();
   log(`就绪 · ${providers.length} 家厂商 / ${models.length} 个视频模型 · ${(s.imageModels || []).length} 个生图模型 · 本地永久成片 ${localVideosCache.length} 条`, 'ok');
-  if (s.hasKey) loadTasks(true);
+  loadTasks(true);
 }
 
 $('model').onchange = (e) => { cur.model = e.target.value; renderChips(); };
@@ -4273,6 +4302,7 @@ $('run').onclick = async () => {
   pendingTaskMeta.set(res.id, { ...body, assetIds: body._assetIds, cost: rate && body.duration !== -1 ? rate * body.duration : null });
   log('任务已创建：' + res.id, 'ok');
   if (res.estimate) log('预估 ' + res.estimate, 'hl');
+  loadTasks(true);
   poll(res.id);
   timer = setInterval(() => {
     const s = Math.round((Date.now() - startedAt) / 1000);
@@ -4302,7 +4332,10 @@ $('cancel').onclick = () => {
   clearStudioDraft('video');
 };
 
+let pollingTaskId = null;
+let taskAutoTimer = null;
 async function poll(id) {
+  pollingTaskId = id;
   let lastStatus = '';
   const tick = async () => {
     let t;
@@ -4315,6 +4348,7 @@ async function poll(id) {
       log('状态 → ' + (map[t.status] || t.status));
     }
     if (['succeeded', 'failed', 'cancelled', 'expired'].includes(t.status)) {
+      if (pollingTaskId === id) pollingTaskId = null;
       clearInterval(timer);
       $('run').disabled = false;
       updateCost();
@@ -4691,6 +4725,7 @@ async function loadTasks(silent = false) {
     box.innerHTML = `<div class="empty">${escapeHtml(String(d.error || '加载失败').split('\n')[0])}</div>`;
     return;
   }
+  const taskWarnings = Array.isArray(d.warnings) ? d.warnings : [];
   cloudTasksCache = d.items || [];
   if (Array.isArray(d.archiving)) archivingTaskIds = new Set(d.archiving);
   renderFilmstrip();
@@ -4699,7 +4734,7 @@ async function loadTasks(silent = false) {
     setTimeout(() => { loadLocalVideos(true); loadProjects().catch(() => {}); }, 4000);
   }
   if (!cloudTasksCache.length) {
-    box.innerHTML = '<div class="empty">还没有任务记录</div>';
+    box.innerHTML = '<div class="empty">还没有任务记录' + (taskWarnings.length ? '<br><span style="opacity:.6">' + escapeHtml(taskWarnings[0]) + '</span>' : '') + '</div>';
     return;
   }
   box.innerHTML = '';
@@ -4710,13 +4745,13 @@ async function loadTasks(silent = false) {
     dot.className = 'tdot ' + it.status;
     const body = document.createElement('div');
     body.className = 'tbody';
-    const shortModel = String(it.model || 'seedance').replace(/^doubao-/, '').replace(/-\d{6}$/, '');
+    const shortModel = String(it.model || (it.provider === 'kling' ? 'kling' : 'seedance')).replace(/^doubao-/, '').replace(/-\d{6}$/, '');
     const when = it.created_at ? new Date(it.created_at * 1000).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }) : '';
     const savedTag = it.localUrl ? ' · 本地永久' : '';
     body.innerHTML = `<div class="id">${escapeHtml(STATUS_MAP[it.status] || it.status)} · ${escapeHtml(it.resolution || '—')} ${it.duration ? it.duration + 's' : ''}${it.draft ? ' 样片' : ''}</div>` +
       `<div class="meta">${escapeHtml(shortModel)}${when ? ' · ' + when : ''}${savedTag}</div>`;
     row.append(dot, body);
-    if (it.status === 'queued' || it.status === 'succeeded' || it.status === 'failed') {
+    if ((it.provider || 'volcengine') === 'volcengine' && (it.status === 'queued' || it.status === 'succeeded' || it.status === 'failed')) {
       const del = document.createElement('button');
       del.className = 'mini';
       del.type = 'button';
@@ -4735,6 +4770,11 @@ async function loadTasks(silent = false) {
     row.onclick = () => openCloudTask(it);
     box.appendChild(row);
   }
+  // 页面刷新后自动接管进行中的任务（状态栏 / 完成后自动出片），并每 4s 刷新一次列表直到全部结束
+  const active = cloudTasksCache.find((it) => it.status === 'queued' || it.status === 'running');
+  if (active && pollingTaskId !== active.id) poll(active.id);
+  if (taskAutoTimer) { clearTimeout(taskAutoTimer); taskAutoTimer = null; }
+  if (active) taskAutoTimer = setTimeout(() => { taskAutoTimer = null; loadTasks(true); }, 4000);
 }
 
 async function openCloudTask(it) {
@@ -4835,7 +4875,7 @@ if ($('syncVideosBtn')) {
       const added = d.sync?.newlyArchived || 0;
       log(`同步完成：永久本地库共 ${localVideosCache.length} 条成片${added ? `（新落盘 ${added} 条）` : ''}`, 'ok');
       await loadProjects();
-      if (appState?.hasKey) loadTasks(true);
+      loadTasks(true);
     } catch (err) {
       log('同步落盘失败：' + err.message, 'err');
     } finally {
@@ -4940,7 +4980,7 @@ $('makeFinal').onclick = async () => {
 
 /* ================= 生图视图 ================= */
 const IMG_RATIOS = ['1:1', '3:4', '4:3', '9:16', '16:9', '3:2', '2:3'];
-const IMG_LONG_SIDE = { '1K': 1024, '1.5K': 1536, '2K': 2048, '3K': 3072, '4K': 4096 };
+const IMG_LONG_SIDE = { '1K': 1024, '1.5K': 1536, '2K': 2048, '3K': 3072, '4K': 4096, '8K': 8192 };
 let imgModels = [];
 let imgCur = { model: 'seedream-4.0', size: '2K', ratio: '1:1', count: 1 };
 let imgRefs = [];
@@ -4948,14 +4988,16 @@ let imgBusy = false;
 let imgStartedAt = 0;
 let imgTimer = null;
 let currentView = 'video';
+let selectedImgProviderFilter = 'all';
 
 const IMG_CUSTOM = '__custom__';
 let imgCustomId = (() => { try { return localStorage.getItem('ark.image.customId') || ''; } catch { return ''; } })();
 
+const imgProviderOf = (m) => (m && m.provider) || ACTIVE_PROVIDER;
 const imgModelOf = (key) => {
   if (key === IMG_CUSTOM) {
     const id = imgCustomId.trim();
-    return { key: IMG_CUSTOM, id, label: id || '自定义模型', sizes: ['1K', '1.5K', '2K', '3K', '4K'], formats: ['jpeg', 'png'], group: true, maxImages: 15, maxRefs: 14, pricePerImage: null };
+    return { key: IMG_CUSTOM, id, label: id || '自定义模型', provider: ACTIVE_PROVIDER, sizes: ['1K', '1.5K', '2K', '3K', '4K'], formats: ['jpeg', 'png'], group: true, maxImages: 15, maxRefs: 14, pricePerImage: null };
   }
   return imgModels.find((m) => m.key === key) || imgModels[0] || { label: '', maxRefs: 14, sizes: [] };
 };
@@ -4966,15 +5008,63 @@ function saveImgDead(set) { try { localStorage.setItem(IMG_DEAD_KEY, JSON.string
 function markImgDead(key) { const s = imgDeadSet(); if (s.has(key)) return; s.add(key); saveImgDead(s); }
 function clearImgDead(key) { const s = imgDeadSet(); if (!s.has(key)) return false; s.delete(key); saveImgDead(s); return true; }
 
+function imgModelPriceText(m) {
+  const base = m.priceBySize ? Object.values(m.priceBySize)[0] : m.pricePerImage;
+  if (base == null) return '官网价';
+  return `¥${base}${m.priceBySize || m.priceTiers ? '起' : ''}`;
+}
+
+function imgFilteredModels() {
+  if (!selectedImgProviderFilter || selectedImgProviderFilter === 'all') return imgModels;
+  return imgModels.filter((m) => imgProviderOf(m) === selectedImgProviderFilter);
+}
+
+function renderImgProviderChips() {
+  const box = $('imgProviderChips');
+  if (!box) return;
+  const items = [
+    { key: 'all', shortLabel: '全部', configured: true, description: '显示全部厂商的生图模型' },
+    ...providers.filter((p) => p.kinds?.includes('image')),
+  ];
+  box.innerHTML = '';
+  for (const p of items) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chip' + (selectedImgProviderFilter === p.key ? ' active' : '');
+    const dot = p.key === 'all' ? '' : `<span style="display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:5px;background:${p.configured ? '#10b981' : '#9ca3af'}"></span>`;
+    btn.innerHTML = `${dot}${escapeHtml(p.shortLabel || p.label)}`;
+    btn.title = p.description || p.label || '显示该厂商的生图模型';
+    btn.onclick = () => {
+      selectedImgProviderFilter = p.key;
+      renderImgProviderChips();
+      const list = imgFilteredModels();
+      if (list.length && imgCur.model !== IMG_CUSTOM && !list.some((m) => m.key === imgCur.model)) imgCur.model = list[0].key;
+      renderImgModelOptions();
+      renderImageForm();
+    };
+    box.appendChild(btn);
+  }
+}
+
 function renderImgModelOptions() {
   const dead = imgDeadSet();
-  const sorted = [...imgModels].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
-  const opts = sorted.map((m) =>
-    `<option value="${m.key}"${dead.has(m.key) || m.deprecated ? ' data-dead="1"' : ''}>${escapeHtml(m.label.replace(/^Doubao-/, ''))} · ¥${m.pricePerImage}${m.priceTiers ? '起' : ''}${
+  const list = imgFilteredModels();
+  const sorted = [...list].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
+  const showProvider = !selectedImgProviderFilter || selectedImgProviderFilter === 'all';
+  const opts = sorted.map((m) => {
+    const pInfo = providers.find((p) => p.key === imgProviderOf(m));
+    const pTag = showProvider && pInfo ? `[${pInfo.shortLabel || pInfo.label}] ` : '';
+    const tags = [];
+    if (m.deprecated) tags.push('⚠ 已下线');
+    else if (dead.has(m.key)) tags.push('未开通');
+    if (m.tokenPlanUnavailable) tags.push('Token Plan 不含');
+    if (m.requiresRefs) tags.push('需参考图');
+    if (m.verified === false && !m.deprecated) tags.push('待验证');
+    return `<option value="${m.key}"${dead.has(m.key) || m.deprecated ? ' data-dead="1"' : ''}>${escapeHtml(pTag + m.label.replace(/^Doubao-/, ''))} · ${imgModelPriceText(m)}${
       m.pricePerRef ? ` (+${m.pricePerRef}/图)` : ''
-    }${m.deprecated ? ' · ⚠ 已下线' : dead.has(m.key) ? ' · 未开通' : ''}</option>`
-  ).join('');
-  $('imgModel').innerHTML = opts + `<option value="${IMG_CUSTOM}">＋ 自定义 Model ID…</option>`;
+    }${tags.length ? ' · ' + tags.join(' · ') : ''}</option>`;
+  }).join('');
+  $('imgModel').innerHTML = opts + `<option value="${IMG_CUSTOM}">＋ 自定义 Model ID…（火山方舟）</option>`;
   if (imgCur.model && [...$('imgModel').options].some((o) => o.value === imgCur.model)) $('imgModel').value = imgCur.model;
 }
 
@@ -4991,28 +5081,39 @@ function imgLog(msg, cls = '') {
 }
 
 function imgPreviewPx(size, ratio) {
-  const long = IMG_LONG_SIDE[String(size).toUpperCase()];
-  if (!long) return String(size);
+  const raw = String(size ?? '');
+  if (/^\d+\s*[x×]\s*\d+$/i.test(raw)) return raw.replace(/\s/g, '').replace(/[×x]/i, '×');
+  if (raw.toLowerCase() === '1080p') return `1080p 档（${ratio}）`;
+  const long = IMG_LONG_SIDE[raw.toUpperCase()];
+  if (!long) return raw;
   const [a, b] = String(ratio).split(':').map(Number);
-  if (!a || !b) return String(size);
+  if (!a || !b) return raw;
   const r8 = (n) => Math.max(64, Math.round(n / 8) * 8);
   let w = a >= b ? long : (long * a) / b;
   let h = a >= b ? (long * b) / a : long;
   w = r8(w); h = r8(h);
+  const maxSide = Math.max(4096, long);
   for (let i = 0; i < 8; i++) {
-    if (w * h < 1280 * 720) { const k = Math.sqrt((1280 * 720) / (w * h)); w = r8(w * k); h = r8(h * k); continue; }
-    if (w > 4096 || h > 4096) { const k = Math.min(4096 / w, 4096 / h); w = r8(w * k); h = r8(h * k); continue; }
+    if (long >= 1024 && w * h < 1280 * 720) { const k = Math.sqrt((1280 * 720) / (w * h)); w = r8(w * k); h = r8(h * k); continue; }
+    if (w > maxSide || h > maxSide) { const k = Math.min(maxSide / w, maxSide / h); w = r8(w * k); h = r8(h * k); continue; }
     break;
   }
   return `${w}×${h}`;
 }
 
 function imgUnitCostDetail(m, size, ratio, refCount = 0) {
-  if (!m || m.pricePerImage == null) return { unit: null, out: null, refCost: 0, refs: 0 };
+  if (!m || (m.pricePerImage == null && !m.priceBySize)) return { unit: null, out: null, refCost: 0, refs: 0 };
   const pxStr = imgPreviewPx(size, ratio);
   const pm = /^(\d+)\s*[x×]\s*(\d+)$/i.exec(String(pxStr));
   const px = pm ? Number(pm[1]) * Number(pm[2]) : null;
   let out = m.pricePerImage;
+  // 按尺寸档定价（Qwen / 万相 / 海螺 / 可灵 / Runway）
+  if (m.priceBySize && size != null) {
+    const want = String(size).trim().toUpperCase();
+    const hitKey = Object.keys(m.priceBySize).find((k) => k.toUpperCase() === want);
+    if (hitKey) out = m.priceBySize[hitKey];
+    else if (out == null) out = Object.values(m.priceBySize)[0];
+  }
   if (Array.isArray(m.priceTiers) && m.priceTiers.length && px) {
     const hit = m.priceTiers.find((t) => t.maxPixels == null || px <= t.maxPixels) || m.priceTiers[m.priceTiers.length - 1];
     out = hit.price;
@@ -5050,24 +5151,39 @@ function renderImageForm() {
   }
   if (!imgModels.length) return;
   if (m.sizes && m.sizes.length && !m.sizes.includes(imgCur.size)) {
-    imgCur.size = m.sizes.includes('2K') ? '2K' : m.sizes[0];
+    imgCur.size = m.defaultSize && m.sizes.includes(m.defaultSize) ? m.defaultSize : (m.sizes.includes('2K') ? '2K' : m.sizes[0]);
   }
   if (!m.group) imgCur.count = 1;
+  if (m.maxImages && imgCur.count > m.maxImages) imgCur.count = m.maxImages;
+  const ratios = m.ratios && m.ratios.length ? m.ratios : IMG_RATIOS;
+  if (!ratios.includes(imgCur.ratio)) imgCur.ratio = ratios.includes('1:1') ? '1:1' : ratios[0];
 
   chipGroup($('imgSizeChips'), m.sizes || [], imgCur.size, (v) => { imgCur.size = v; renderImageForm(); });
-  chipGroup($('imgRatioChips'), IMG_RATIOS, imgCur.ratio, (v) => { imgCur.ratio = v; renderImageForm(); });
-  chipGroup($('imgCountChips'), m.group ? [1, 2, 3, 4] : [1], imgCur.count, (v) => { imgCur.count = v; renderImageForm(); }, () => '张');
+  chipGroup($('imgRatioChips'), ratios, imgCur.ratio, (v) => { imgCur.ratio = v; renderImageForm(); });
+  const countOpts = (m.group ? [1, 2, 3, 4] : [1]).filter((n) => n <= (m.maxImages || 4));
+  chipGroup($('imgCountChips'), countOpts, imgCur.count, (v) => { imgCur.count = v; renderImageForm(); }, () => '张');
 
-  const hasPrice = m.pricePerImage !== null && m.pricePerImage !== undefined;
-  const tierHint = m.priceTiers ? '（按像素分档）' : '';
+  const hasPrice = (m.pricePerImage !== null && m.pricePerImage !== undefined) || Boolean(m.priceBySize);
+  const tierHint = m.priceTiers ? '（按像素分档）' : m.priceBySize ? '（按尺寸档）' : '';
   const refHint = m.pricePerRef ? ` + 参考图 ¥${m.pricePerRef}/张` : '';
-  $('imgModelHint').textContent = m.deprecated
-    ? `⚠ ${m.deprecatedNote || '官方已下线，请切换其他在役模型'}`
-    : !hasPrice
-      ? '自定义 Model ID · 费用以官网为准'
-      : `¥${m.pricePerImage}${m.priceTiers ? '起' : ''}/张${tierHint}${refHint} · ${m.group ? '支持组图' : '仅单张'}`;
-  $('imgSizeHint').textContent = `预计像素 ${imgPreviewPx(imgCur.size, imgCur.ratio)}`;
-  $('imgCountHint').textContent = m.group ? '按实际张数计费' : '该模型仅支持单张';
+  let hint;
+  if (m.deprecated) {
+    hint = `⚠ ${m.deprecatedNote || '官方已下线，请切换其他在役模型'}`;
+  } else if (!hasPrice) {
+    hint = '自定义 Model ID · 走火山方舟 · 费用以官网为准';
+  } else {
+    const pInfo = providers.find((p) => p.key === imgProviderOf(m));
+    const basePrice = m.priceBySize ? Object.values(m.priceBySize)[0] : m.pricePerImage;
+    hint = `${pInfo ? (pInfo.shortLabel || pInfo.label) + ' · ' : ''}¥${basePrice}${m.priceTiers || m.priceBySize ? '起' : ''}/张${tierHint}${refHint} · ${m.group ? '支持多张' : '仅单张'}`;
+    if (m.requiresRefs) hint += ' · 必须带 1–3 张参考图';
+    if (m.tokenPlanUnavailable) hint += ' · 当前 Token Plan 套餐不含（需标准百炼 Key）';
+    if (m.note) hint += ` · ${m.note}`;
+    if (m.verified === false && m.verifiedNote) hint += `（${m.verifiedNote}）`;
+  }
+  $('imgModelHint').textContent = hint;
+  const px = imgPreviewPx(imgCur.size, imgCur.ratio);
+  $('imgSizeHint').textContent = `${m.sizeHint ? m.sizeHint + ' · ' : ''}预计 ${px}`;
+  $('imgCountHint').textContent = m.group ? `最多 ${m.maxImages} 张；>1 时按张连发` : '该模型仅支持单张';
   renderImgRefs();
 }
 
@@ -5136,6 +5252,8 @@ function applyImageState(s) {
   imgModels = Array.isArray(s.imageModels) ? s.imageModels : [];
   if (!imgModels.length) { $('imgModelHint').textContent = '服务端没有返回图片模型'; return; }
   imgCur.model = s.defaultImageModel || imgModels[0].key;
+  if (selectedImgProviderFilter !== 'all' && !imgFilteredModels().some((m) => m.key === imgCur.model)) selectedImgProviderFilter = 'all';
+  renderImgProviderChips();
   renderImgModelOptions();
   $('imgModel').value = imgCur.model;
   renderImageForm();
@@ -5247,8 +5365,47 @@ $('imgPasteRef').onclick = async () => {
 
 /* ---------- 生图历史 ---------- */
 const IMG_HIST_KEY = 'ark.image.history.v1';
-function imgHistRead() { try { const v = JSON.parse(localStorage.getItem(IMG_HIST_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+function imgHistRead() {
+  try {
+    const v = JSON.parse(localStorage.getItem(IMG_HIST_KEY) || '[]');
+    const list = Array.isArray(v) ? v : [];
+    const purgeKey = 'ark.image.purged.20261219_1549';
+    if (!localStorage.getItem(purgeKey)) {
+      const fromTs = Date.parse('2026-12-19T15:49:00+08:00');
+      const toTs = Date.parse('2026-12-20T18:15:00+08:00');
+      const kept = list.filter((h) => {
+        const ts = Number(h && h.ts) || 0;
+        return !(ts >= fromTs && ts <= toTs);
+      });
+      localStorage.setItem(IMG_HIST_KEY, JSON.stringify(kept.slice(0, 60)));
+      localStorage.setItem(purgeKey, '1');
+      return kept;
+    }
+    return list;
+  } catch { return []; }
+}
 function imgHistWrite(list) { try { localStorage.setItem(IMG_HIST_KEY, JSON.stringify(list.slice(0, 60))); } catch (e) { imgLog('历史保存失败：' + e.message, 'err'); } }
+/** 历史里只存轻量成图信息，点历史时直接回放当次成图 */
+function histFiles(list) {
+  return (Array.isArray(list) ? list : []).map((f) => ({
+    file: f.file || null, name: f.name || '', localUrl: f.localUrl || '', size: f.size || null, bytes: Number(f.bytes) || 0,
+  }));
+}
+/** 旧历史（没存 files）兜底：在项目资产库里按 提示词 + 模型 + 生成时间（±3 分钟）找回当次成图 */
+function histAssetsFor(h) {
+  const prompt = String(h.prompt || '').trim();
+  if (!prompt) return [];
+  const t = Number(h.ts) || 0;
+  const isCompare = h.kind === 'compare';
+  const cand = (Array.isArray(projectAssets) ? projectAssets : []).filter((a) => a && a.type === 'image'
+    && String(a.prompt || '').trim() === prompt
+    && (isCompare || !h.model || !a.model || a.model === h.model));
+  const near = cand.filter((a) => {
+    const at = Date.parse(a.createdAt || a.updatedAt || '') || 0;
+    return !t || !at || Math.abs(at - t) <= 180000;
+  });
+  return (near.length ? near : cand).sort((x, y) => Date.parse(x.createdAt || 0) - Date.parse(y.createdAt || 0));
+}
 function pushImgHist(entry) { const list = imgHistRead(); list.unshift(entry); imgHistWrite(list); renderImgHist(); }
 function fmtTs(ts) {
   const d = new Date(ts); const p = (n) => String(n).padStart(2, '0');
@@ -5257,7 +5414,7 @@ function fmtTs(ts) {
 function renderImgHist() {
   const box = $('imgHist');
   const list = imgHistRead();
-  $('imgHistHint').textContent = list.length ? `${list.length} 条 · 点击回填参数` : '本地保存，关掉页面还在';
+  $('imgHistHint').textContent = list.length ? `${list.length} 条 · 点击回填参数并显示当时成图` : '本地保存，关掉页面还在';
   if (!list.length) { box.innerHTML = '<div class="empty">还没有生图记录</div>'; return; }
   box.innerHTML = '';
   list.forEach((h, i) => {
@@ -5268,13 +5425,51 @@ function renderImgHist() {
     d.onclick = () => {
       $('imgPrompt').value = h.prompt || '';
       $('imgCharCount').textContent = (h.prompt || '').trim().length + ' 字';
-      if (h.model && imgModels.some((m) => m.key === h.model)) { imgCur.model = h.model; $('imgModel').value = h.model; }
-      else if (h.model) { imgCur.model = IMG_CUSTOM; imgCustomId = h.model; try { localStorage.setItem('ark.image.customId', imgCustomId); } catch {} }
-      if (h.size) imgCur.size = h.size;
-      if (h.ratio) imgCur.ratio = h.ratio;
-      if (h.count) imgCur.count = h.count;
+      if (h.kind !== 'compare') {
+        if (h.model && imgModels.some((m) => m.key === h.model)) {
+          imgCur.model = h.model;
+          if (selectedImgProviderFilter !== 'all' && !imgFilteredModels().some((m) => m.key === h.model)) selectedImgProviderFilter = 'all';
+          renderImgProviderChips(); renderImgModelOptions(); $('imgModel').value = h.model;
+        } else if (h.model) {
+          imgCur.model = IMG_CUSTOM; imgCustomId = h.model; try { localStorage.setItem('ark.image.customId', imgCustomId); } catch {}
+          renderImgModelOptions();
+        }
+        if (h.size) imgCur.size = h.size;
+        if (h.ratio) imgCur.ratio = h.ratio;
+        if (h.count) imgCur.count = h.count;
+      }
       renderImageForm();
-      imgLog(`已回填历史 #${i + 1}`, 'ok');
+      // 回放当时成图：单模型 → 图廊；多模型对比 → 分组图廊。旧记录没存成图时按「提示词+模型+时间」去项目资产库找回
+      let groups = Array.isArray(h.groups) ? h.groups : null;
+      let files = Array.isArray(h.files) ? h.files : [];
+      if (!files.length && !(groups && groups.some((g) => g.files?.length))) {
+        const found = histAssetsFor(h);
+        if (found.length) {
+          files = found.map((a) => ({ file: null, name: a.name, localUrl: a.url, size: a.params?.size || null, bytes: 0 }));
+          if (h.kind === 'compare') {
+            const byM = new Map();
+            for (const a of found) {
+              const k = a.model || 'model';
+              if (!byM.has(k)) byM.set(k, []);
+              byM.get(k).push({ file: null, name: a.name, localUrl: a.url, size: a.params?.size || null, bytes: 0 });
+            }
+            groups = [...byM].map(([k, list]) => ({ model: (imgModels.find((m) => m.key === k)?.label) || k, modelKey: k, files: list }));
+          }
+        }
+      }
+      let shown = false;
+      if (h.kind === 'compare' && groups && groups.some((g) => g.files?.length)) {
+        renderImgCompareResults({ groups, got: groups.reduce((n, g) => n + (g.files?.length || 0), 0) });
+        shown = true;
+      } else if (files.length) {
+        renderImgResults({ files, model: h.modelLabel || h.model, size: h.size, got: files.length });
+        shown = true;
+      } else {
+        $('imgGrid').innerHTML = '<div class="empty" style="padding:24px;line-height:1.8">这条历史没有保存成图文件，项目资产库也没找到对应图片。<br>参数已回填，直接点「生成」即可重跑。</div>';
+        $('imgFileHint').textContent = '该历史无成图缓存';
+        $('imgSavePath').style.display = 'none';
+      }
+      imgLog(`已回填历史 #${i + 1}${shown ? '（含成图）' : '（无成图缓存，仅参数）'}`, 'ok');
     };
     box.appendChild(d);
   });
@@ -5289,12 +5484,19 @@ function renderImgCompare() {
   box.style.display = '';
   $('imgCompare').textContent = '开始对比';
   const dead = imgDeadSet();
-  const sorted = [...imgModels].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
-  box.innerHTML = sorted.map((m) =>
-    `<label class="tg"><input type="checkbox" class="cmpchk" value="${m.key}" ${m.key === imgCur.model && !m.deprecated ? 'checked' : ''} /> ${escapeHtml(m.label.replace('Doubao-Seedream-', ''))} · ¥${(imgUnitCostDetail(m, imgCur.size, imgCur.ratio, imgRefs.length).unit ?? m.pricePerImage)}${
-      m.deprecated ? '<span style="color:var(--err)"> · 已下线</span>' : dead.has(m.key) ? '<span style="color:var(--err)"> · 未开通</span>' : ''
-    }</label>`
-  ).join('');
+  const sorted = [...imgFilteredModels()].sort((a, b) => Number(Boolean(a.deprecated)) - Number(Boolean(b.deprecated)));
+  const showProvider = selectedImgProviderFilter === 'all';
+  box.innerHTML = sorted.map((m) => {
+    const pInfo = providers.find((p) => p.key === imgProviderOf(m));
+    const pTag = showProvider && pInfo ? `[${pInfo.shortLabel || pInfo.label}] ` : '';
+    const unit = imgUnitCostDetail(m, imgCur.size, imgCur.ratio, imgRefs.length).unit ?? m.pricePerImage;
+    const notes = [];
+    if (m.deprecated) notes.push('<span style="color:var(--err)"> · 已下线</span>');
+    else if (dead.has(m.key)) notes.push('<span style="color:var(--err)"> · 未开通</span>');
+    else if (m.tokenPlanUnavailable) notes.push('<span style="color:var(--warn)"> · 套餐不含</span>');
+    if (m.requiresRefs) notes.push('<span style="color:var(--warn)"> · 需参考图</span>');
+    return `<label class="tg"><input type="checkbox" class="cmpchk" value="${m.key}" ${m.key === imgCur.model && !m.deprecated ? 'checked' : ''} /> ${escapeHtml(pTag + m.label.replace('Doubao-Seedream-', ''))} · ¥${unit}${notes.join('')}</label>`;
+  }).join('');
 }
 $('imgCompare').onclick = () => {
   if (!imgModels.length) return imgLog('还没有拿到模型列表', 'err');
@@ -5310,6 +5512,8 @@ async function runImgCompare(keys) {
   const prompt = mentions.prompt;
   const resolvedRefs = [...new Set([...imgRefs, ...mentions.images])];
   if (!prompt && !resolvedRefs.length) return imgLog('至少要有提示词或参考图', 'err');
+  const needRef = keys.map((k) => imgModelOf(k)).find((m) => m.requiresRefs && !resolvedRefs.length);
+  if (needRef) return imgLog(`${needRef.label} 必须提供 1–${needRef.maxRefs || 3} 张参考图（或取消勾选它）`, 'err');
   const est = keys.reduce((s, k) => s + (imgUnitCostDetail(imgModelOf(k), imgCur.size, imgCur.ratio, resolvedRefs.length).unit || 0), 0);
   const budget = Number($('imgBudget').value);
   if (!Number.isFinite(budget) || budget <= 0) return imgLog('请填写有效的消费上限', 'err');
@@ -5324,7 +5528,7 @@ async function runImgCompare(keys) {
   try {
     const r = await fetch('/api/image-compare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: ACTIVE_PROVIDER, prompt, models: keys, size: imgCur.size, ratio: imgCur.ratio, refImages: resolvedRefs, watermark: $('imgWatermark').checked }),
+      body: JSON.stringify({ provider: imgProviderOf(imgModelOf(keys[0])), prompt, models: keys, size: imgCur.size, ratio: imgCur.ratio, refImages: resolvedRefs, watermark: $('imgWatermark').checked }),
     });
     res = await r.json();
   } catch (e) { netErr = e; }
@@ -5342,11 +5546,15 @@ async function runImgCompare(keys) {
   });
   renderImgModelOptions(); renderImgCompare(); renderImgCompareResults(res);
   for (const g of res.groups || []) for (const f of g.files || []) {
-    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: g.modelKey || g.model, prompt,
+    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: g.provider || res.provider || ACTIVE_PROVIDER, model: g.modelKey || g.model, prompt,
       params: { size: f.size || imgCur.size, ratio: imgCur.ratio }, cost: g.cost ?? imgUnitCostDetail(imgModelOf(g.modelKey), f.size || imgCur.size, imgCur.ratio, resolvedRefs.length).unit ?? null,
       upstreamIds: mentions.usedIds, source: { kind: 'generation', comparison: true } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
   }
-  pushImgHist({ ts: Date.now(), prompt, model: '多模型对比', size: res.groups[0]?.files?.[0]?.size || imgCur.size, ratio: imgCur.ratio, count: keys.length, got: res.got, cost: res.cost, kind: 'compare' });
+  pushImgHist({
+    ts: Date.now(), prompt, model: '多模型对比', size: res.groups[0]?.files?.[0]?.size || imgCur.size, ratio: imgCur.ratio, count: keys.length, got: res.got, cost: res.cost, kind: 'compare',
+    files: histFiles(res.files),
+    groups: (res.groups || []).map((g) => ({ model: g.model, modelKey: g.modelKey, error: g.error || null, files: histFiles(g.files) })),
+  });
   renderImageForm();
 }
 
@@ -5456,6 +5664,7 @@ $('imgRun').onclick = async () => {
   const resolvedRefs = [...new Set([...imgRefs, ...mentions.images])];
   if (!prompt && !resolvedRefs.length) return imgLog('至少要有提示词或参考图', 'err');
   const m = imgModelOf(imgCur.model);
+  if (m.requiresRefs && !resolvedRefs.length) return imgLog(`${m.label} 必须提供 1–${m.maxRefs || 3} 张参考图（纯文生图请换其他模型）`, 'err');
   const unitEst = imgUnitCostDetail(m, imgCur.size, imgCur.ratio, resolvedRefs.length).unit || 0;
   const estimatedCost = Math.round(unitEst * imgCur.count * 100) / 100;
   const budget = Number($('imgBudget').value);
@@ -5478,7 +5687,7 @@ $('imgRun').onclick = async () => {
   try {
     const r = await fetch('/api/image', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: ACTIVE_PROVIDER, prompt, model: modelArg, size: imgCur.size, ratio: imgCur.ratio, count: imgCur.count, refImages: resolvedRefs, watermark: $('imgWatermark').checked }),
+      body: JSON.stringify({ provider: imgProviderOf(m), prompt, model: modelArg, size: imgCur.size, ratio: imgCur.ratio, count: imgCur.count, refImages: resolvedRefs, watermark: $('imgWatermark').checked }),
     });
     res = await r.json();
   } catch (e) { netErr = e; }
@@ -5496,10 +5705,12 @@ $('imgRun').onclick = async () => {
         markImgDead(imgCur.model);
         const fallback = imgModels.find((x) => x.key !== imgCur.model && !x.deprecated && !imgDeadSet().has(x.key));
         if (fallback) {
-          imgCur.model = fallback.key; renderImgModelOptions();
+          imgCur.model = fallback.key;
+          if (selectedImgProviderFilter !== 'all' && !imgFilteredModels().some((x) => x.key === fallback.key)) selectedImgProviderFilter = 'all';
+          renderImgProviderChips(); renderImgModelOptions();
           imgLog(`${failedLabel} 已标记「未开通」，自动切至 ${fallback.label}`, 'hl');
         } else {
-          renderImgModelOptions(); imgLog('所有图片模型均未开通', 'err');
+          renderImgProviderChips(); renderImgModelOptions(); imgLog('所有图片模型均未开通', 'err');
         }
       }
     }
@@ -5512,11 +5723,11 @@ $('imgRun').onclick = async () => {
   (res.errors || []).forEach((e) => imgLog(e, 'err'));
   renderImgResults(res);
   for (const f of res.files || []) {
-    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || ACTIVE_PROVIDER, model: modelArg, prompt,
+    saveAsset({ type: 'image', name: f.name, url: f.localUrl, provider: res.provider || imgProviderOf(m), model: modelArg, prompt,
       params: { size: f.size || res.size, ratio: imgCur.ratio }, cost: res.got && res.cost != null ? Math.round((Number(res.cost) / res.got) * 100) / 100 : (imgUnitCostDetail(m, f.size || res.size || imgCur.size, imgCur.ratio, resolvedRefs.length).unit ?? null),
       upstreamIds: mentions.usedIds, source: { kind: 'generation' } }).catch((err) => imgLog('写入资产失败：' + err.message, 'err'));
   }
-  pushImgHist({ ts: Date.now(), prompt, model: modelArg, size: res.size, ratio: imgCur.ratio, count: res.requested, got: res.got, cost: res.cost ?? 0, kind: 'single' });
+  pushImgHist({ ts: Date.now(), prompt, model: modelArg, modelLabel: imgModelOf(modelArg).label, size: res.size, ratio: imgCur.ratio, count: res.requested, got: res.got, cost: res.cost ?? 0, kind: 'single', files: histFiles(res.files) });
   renderImageForm();
 };
 
@@ -5708,6 +5919,8 @@ async function restoreStudioDraft() {
       if (im.cur) {
         if (im.cur.model && (im.cur.model === IMG_CUSTOM || imgModels.some((m) => m.key === im.cur.model))) {
           imgCur.model = im.cur.model;
+          if (im.cur.model !== IMG_CUSTOM && selectedImgProviderFilter !== 'all' && !imgFilteredModels().some((m) => m.key === im.cur.model)) selectedImgProviderFilter = 'all';
+          renderImgProviderChips(); renderImgModelOptions();
           $('imgModel').value = im.cur.model;
         }
         if (im.cur.size) imgCur.size = im.cur.size;

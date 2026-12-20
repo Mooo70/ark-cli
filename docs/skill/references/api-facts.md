@@ -5,14 +5,14 @@
 
 ## 1. 两套接口，形态完全不同
 
-| | 视频（Seedance） | 生图（Seedream） |
+| | 视频（Seedance） | 生图（Seedream + 多厂商） |
 |---|---|---|
-| 路径 | `POST /contents/generations/tasks` | `POST /images/generations` |
-| 形态 | **异步**，先拿 task id 再轮询 | **同步**，一次请求等到结果 |
+| 路径 | `POST /contents/generations/tasks` | 方舟 `/images/generations`；百炼 `multimodal-generation`；海螺 `/v1/images/generations|edits`；可灵 `POST /image-generation/{model}` + `GET /tasks`；Runway `POST /v1/text_to_image` + `GET /v1/tasks/{id}` |
+| 形态 | **异步**，先拿 task id 再轮询 | 方舟/百炼/海螺**同步**；可灵/Runway **异步**（提交后轮询，不写视频任务表） |
 | 耗时 | 1–5 分钟 | 10–40 秒 |
 | 返回 | `{ id }` → 再查 `content.video_url` | 直接 `{ data: [{ url }] }` |
-| 产物有效期 | URL 24 小时，下载上限 100 次 | URL 短期有效，必须立刻落盘 |
-| 参考素材 | 视频/音频**必须公网 URL** | 参考图 base64 即可（≤14 张） |
+| 产物有效期 | URL 24 小时，下载上限 100 次 | URL 短期有效（多数 24h），必须立刻落盘 |
+| 参考素材 | 视频/音频**必须公网 URL** | 参考图 base64/dataURL 即可（上限按厂商 3–16 张） |
 | 计费 | 按 token（≈ 按秒） | 按张 |
 
 **不要把两者揉进一套任务表。** 生图没有 task id、没有状态机，硬套轮询只会引入无意义的抽象。
@@ -105,12 +105,10 @@ output_format / draft / draft_task
 |---|---|---|---|---|---|
 | 5.5 | `doubao-seedream-5-5-261028` | 0.13 起 + 输入图 0.05 | 1K/1.5K/2K | png/jpeg | ❌ |
 | 4.0 | `doubao-seedream-4-0-20260415` | 0.20 | 1K/2K/4K | jpeg | ✅ |
-| 4.5（已下线） | `doubao-seedream-4-5-251128` | 0.25（EOS 2026-11-24） | 2K/4K | jpeg | ✅ |
 | 5.0-flash | `doubao-seedream-5-0-flash-260915` | 0.12 | 1K/1.5K/2K | png/jpeg | ❌ |
-| 5.0-lite（已下线） | `doubao-seedream-5-0-260128` | 0.22（EOS 2026-11-24） | 2K/3K/4K | png/jpeg | ✅ |
 | 5.0-pro | `doubao-seedream-5-0-pro-260628` | 0.30 起 | 1K/1.5K/2K | png/jpeg | ❌ |
 
-**5.0 是三条独立产品线**（flash 快而便宜 / pro 画质 / lite 组图），ID 与能力各不相同，不要当成同一模型的档位。
+**5.0 是独立产品线**（flash 快而便宜 / pro 画质），ID 与能力各不相同，不要当成同一模型的档位。原 4.5 与 5.0-lite 已于 2026-11-24 EOS，已从 `IMAGE_MODELS` 移除。
 
 - `doubao-seedream-4-0-250828` 已下线（404），别再抄旧 ID。
 - **5.5 计费不同**：输入图 0.05 元/张（第一张也收）；输出按像素分档 —— ≤261 万 0.13 / ≤463 万 0.23 /
@@ -120,6 +118,36 @@ output_format / draft / draft_task
 - **组图参数是硬门槛**：5.0 pro / flash 连 `sequential_image_generation: "disabled"` 都不接受
   （`400 ... parameter is not supported by the current model`），必须整段省略这个字段；
   4.0 / 4.5 / lite 才带。实现上用 `model.group` 控制。
+
+### 其他厂商生图模型（2026-12-18 接入，详见 `image-generation.md`）
+
+| provider | 模型（key） | 档位 | 元/张 | 真机 |
+|---|---|---|---|---|
+| dashscope | `qwen-image-3.0-pro` | 1K/2K | 0.25 / 0.50 | ✓ |
+| dashscope | `qwen-image-3.0` / `2.1-pro` / `2.1-turbo` | 1K/2K | 0.18 / 0.25 / 0.10 | Token Plan Key 报 404，需标准百炼 Key |
+| dashscope | `wan2.7-image` / `wan2.7-image-pro` | 1K/2K | 0.20 / 0.50 | ✓ |
+| minimax | `minimax-h3-image` / `minimax-h3-image-highspeed` | 1K/2K/4K | 0.14·0.15·0.45 / 0.23·0.24·0.86 | ✓（含 edits） |
+| kling | `kling-image-4.0` | 2K/4K/8K | 0.45 / 0.67 / 1.12 + 参考图 0.02 | ✓ |
+| kling | `kling-image-3.0-omni` / `kling-image-o1` / `kling-image-3.0` | 1K/2K/4K | 0.20·0.20·0.40 | Omni / O1 ✓，3.0 未验 |
+| runway | `runway-gen4-image` / `runway-gen4-image-turbo` | 1080p | 0.58 / 0.14 | Key 有效但账户积分不足，未出图 |
+| zhipu | `glm-image` / `cogview-4` / `cogview-3-flash`（免费） | 1K–2K / 1K / 1K | 0.10 / 0.06 / 0 | 同步 `/images/generations`；按文档组包，未配 Key（verified:false）；免费模型可零成本验证 Key |
+| hunyuan | `hunyuan-image-3.5` / `hunyuan-image-3.0` | 1K–2K / 1K | 0.20 / 0.15 | 按文档组包，未配 Key（3.5 需 TokenHub 开视觉模型后付费） |
+| vidu | `vidu-image-q2` | 1080p/2K/4K | 0.1875 / 0.25 / 0.3125 | 异步任务，未配 Key |
+| siliconflow | `kolors`（免费 ✓）/ `z-image-turbo`（0.10 ✓，国内站价）/ `z-image`（0.30）/ `qwen-image`（0.30） |  Kolors 1K / Z-Image 1K-2K / Qwen-Image 1K-2K | Kolors 1:1→1024²、3:4→960x1280（固定 5 值）；Qwen-Image 1K 16:9→1664x928、2K→2048x1152；Z-Image 系 2K→2048x2048 | **CN 站无 FLUX/Kontext**；**余额<0 全部 402**；自定义 `image_size` 不校验（999x999 也 200）；代金券：旧券限相关模型清单，¥16 认证奖励券全平台通用 |
+| xai | `grok-imagine-image-2.0` | 1K / 2K | ≈0.29 / 0.43 + 参考图 ¥0.07 | 需代理，未配 Key |
+| bfl | `flux-3.1-image`（别名 `flux`） | 1K / 2K / 4K | 0.22 / 0.43 / 2.02 起（$0.030–0.280 按像素档） | 异步轮询 + `x-key`；最多 10 张参考图；需代理，未配 Key |
+| bfl | `flux-3-image-klein`（别名 `klein`） | 1K / 2K / 4K | 0.06 / 0.10 / 0.26（$0.009/0.014/0.036） | 5.6B 开源草稿模型；未配 Key |
+
+- 智谱同步单张、纯文生图（`size` 宽x高，32 倍数，GLM ≤2^22 像素 / CogView ≤2^21）。
+- 混元 3.5 走 Chat messages 协议（`task_type` + `messages` + `size`），图在 `choices[].delta.image.url`；3.0 走 `v3-generation`（`prompt/size/images`），图在 `data[].url`；TokenHub 域名 `https://tokenhub.tencentmaas.com`。
+- Vidu 提交 `POST /ent/v2/reference2image` 返回 `task_id`，查询 `GET /ent/v2/tasks/{id}/creations` 取 `creations[].url`；`Authorization: Token <key>`。
+- 硅基流动 `/v1/images/generations`：请求头 `X-Enable-Watermark: 0` 关掉平台默认的「AI生成」右下角显式水印（隐式数字水印始终在；传 1 打开）。`image_size`：**只有 Kolors 强校验固定白名单**（5 个，无 4:3/16:9；非法值 400 `Invalid image_size ... Supported image_size values: ...`，代码解析自动重试）；Qwen-Image `1K` 档按官方推荐 7 值（1328x1328/1664x928/928x1664/1472x1140/1140x1472/1584x1056/1056x1584）、`1.5K/2K` 及 Z-Image / Z-Image Turbo 自定义宽高直传（CN 站不校验，官方总像素上限 2048×2048）。响应 `images[].url`。**该站模型清单与国际站文档不一致**：`/v1/models` 实际只有 Z-Image / Z-Image-Turbo / Qwen-Image(Edit) / Kolors / MOSS-Image（91 个总模型里生图向 7 个）；FLUX.2、Kontext 调了报 404 `Model does not exist`。**账户余额 < 0（欠费）时所有请求 402（含免费 Kolors），且代金券被冻结**——充值 ¥1 拉正即恢复。代金券：旧「赠金等额代金券」限"相关模型"清单（Qwen-Image 系在内，Z-Image / Kolors 不在）；2026-12 认证专享礼 ¥16 券全平台通用（以结算页为准）。
+- Grok：`/v1/images/generations`（`resolution:1k/2k`、`aspect_ratio`、`n`）与 `/v1/images/edits`（`image:{url,type:'image_url'}`）。
+- BFL FLUX：`POST https://api.bfl.ai/v1/{model}`（`x-key` 鉴权）→ `{id, polling_url}`；`GET polling_url` → `status`（`Pending/Reasoning/Generating/Ready/Error/Request Moderated/Content Moderated/Task not found`），图在 `result.sample`（签名 URL 1h 过期）。请求体：`prompt` + 精确 `width`/`height`（0.25–16.8MP、最小边 177，Klein 64）+ `images?`（≤10）+ `output_format?`（jpeg 默认/png）。不用 `aspect_ratio`/`resolution`。定价：3.1 quality 1MP $0.030 / 2MP $0.042 / 4MP $0.060 / 8MP $0.130 / 12MP $0.203 / 16MP $0.280（2026-12-17~31 自动 25% off）；Klein 768² $0.008 / 1K $0.009 / 1.5K $0.011 / 2K $0.014 / 4K $0.036。
+- 百炼 `sk-sp-` Key 走 `token-plan.{region}.maas.aliyuncs.com`；普通 Key 必须配业务空间 ID。
+- 海螺参考图走 `/v1/images/edits`，`image_url` 支持 data URI；尺寸用 `size:'auto'` + `aspect_ratio` + `area`。
+- 可灵参考图 `refer_image.url` 用 dataURL 最稳；Runway Turbo **必须** 1–3 张参考图。
+- 多模型对比可跨厂商，每个模型用自己的凭证与合法尺寸/比例兜底。
 
 ## 6. 错误处理约定
 

@@ -97,6 +97,12 @@ export function resolveProviderCredentials(providerKey = DEFAULT_PROVIDER, cfg =
       klingSecretKey: 'ark config set kling-sk <SK>',
       minimaxApiKey: 'ark config set minimax-key <KEY>',
       runwayApiKey: 'ark config set runway-key <KEY>',
+      zhipuApiKey: 'ark config set zhipu-key <KEY>',
+      hunyuanApiKey: 'ark config set hunyuan-key <KEY>',
+      viduApiKey: 'ark config set vidu-key <KEY>',
+      siliconflowApiKey: 'ark config set siliconflow-key <KEY>',
+      xaiApiKey: 'ark config set xai-key <KEY>',
+      bflApiKey: 'ark config set bfl-key <KEY>',
     };
     const cmds = missing.map((f) => '  - ' + (cliHints[f] || `在设置中填写 ${f}`)).join('\n');
     const err = new Error(

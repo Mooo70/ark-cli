@@ -67,7 +67,7 @@ node bin/ark.js --selftest                 # 离线断言，必须 45/45
 node bin/ark.js models                     # 模型表能正常渲染
 node bin/ark.js cost -R 480p -d 8          # ≈ 5.38 元
 node bin/ark.js video "测试" -R 480p -d 5 --dry-run   # 请求体字段名正确
-node bin/ark.js ui --port 5299 &然后 curl 127.0.0.1:5299/api/state   # 控制台能起来
+node bin/ark.js ui --port 18080 &然后 curl 127.0.0.1:18080/api/state   # 控制台能起来
 ```
 
 真机联调（需要 Key）用最便宜的组合：`-R 480p -d 4 --mute`，一次约 2.7 元。

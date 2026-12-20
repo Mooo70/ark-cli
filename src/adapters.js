@@ -35,7 +35,7 @@ export function signKlingJwt(accessKey, secretKey, nowSec = Math.floor(Date.now(
 
 const DEFAULT_KLING_BASE_URL = 'https://api-beijing.klingai.com';
 
-function resolveKlingBaseUrl(credentials) {
+export function resolveKlingBaseUrl(credentials) {
   const custom = String(credentials?.klingBaseUrl || process.env.KLING_BASE_URL || '').trim();
   return (custom || DEFAULT_KLING_BASE_URL).replace(/\/+$/, '');
 }
@@ -119,7 +119,8 @@ function runwayRatioOf(ratio) {
 }
 
 function isDashscopeWorkspaceModel(modelId) {
-  return /^(happywan|wan3\.)/i.test(String(modelId || ''));
+  // 视频 HappyWan/Wan3 + 生图 Qwen-Image / Wan2.7：普通 Key 必须走业务空间专属域名
+  return /^(happywan|wan3\.|qwen-image|wan2\.7)/i.test(String(modelId || ''));
 }
 
 function isDashscopeTokenPlanKey(apiKey) {
@@ -137,7 +138,7 @@ function wan26SizeOf(resolution, ratio) {
   return table[res]?.[r] || table['720p'][r] || '1280*720';
 }
 
-function resolveDashscopeBaseUrl(modelId, credentials = {}, { strict = false } = {}) {
+export function resolveDashscopeBaseUrl(modelId, credentials = {}, { strict = false } = {}) {
   const region = String(credentials?.dashscopeRegion || 'cn-beijing').trim() || 'cn-beijing';
   if (isDashscopeTokenPlanKey(credentials?.dashscopeApiKey)) {
     return `https://token-plan.${region}.maas.aliyuncs.com`;
@@ -586,13 +587,59 @@ export function buildProviderVideoPayload(providerKey, opts) {
   }
 
   if (providerKey === 'runway') {
+    // 1) Aleph 2.0 视频编辑：POST /v1/video_to_video
+    if (modelId === 'aleph2') {
+      const videoUri = refVideos[0];
+      if (!videoUri) throw new Error('Runway Aleph 2.0 视频编辑需要先在「音视频」标签页添加 1 段公网参考视频（≤30s）');
+      const payload = {
+        model: 'aleph2',
+        videoUri,
+        ...(prompt ? { promptText: prompt.slice(0, 1000) } : {}),
+        ...(ratio && ['16:9', '4:3', '3:2', '1:1', '2:3', '3:4', '9:16', '21:9'].includes(ratio) ? { targetAspectRatio: ratio } : {}),
+        ...(refImages.length ? { keyframes: refImages.slice(0, 5).map((uri, i) => ({ uri, seconds: i === 0 ? 0 : i })) } : {}),
+        ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+      };
+      return {
+        endpoint: 'https://api.dev.runwayml.com/v1/video_to_video',
+        kind: 'video_to_video',
+        payload,
+      };
+    }
+
+    // 2) Act-Two 角色表演驱动：POST /v1/character_performance
+    if (modelId === 'act_two') {
+      if (!firstFrame || !refVideos[0]) {
+        throw new Error('Runway Act-Two 需要同时提供「首帧（目标角色图）」与「参考视频（3–30s 一镜到底驱动视频）」');
+      }
+      const payload = {
+        model: 'act_two',
+        character: { type: 'image', uri: firstFrame },
+        reference: { type: 'video', uri: refVideos[0] },
+        ratio: runwayRatioOf(ratio),
+        bodyControl: true,
+        expressionIntensity: 3,
+        ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
+      };
+      return {
+        endpoint: 'https://api.dev.runwayml.com/v1/character_performance',
+        kind: 'character_performance',
+        payload,
+      };
+    }
+
+    // 3) Gen-4.5 / Gen-4 Turbo 文生与首帧图生
     const isI2v = Boolean(firstFrame);
     const kind = isI2v ? 'image_to_video' : 'text_to_video';
+    let rwRatio = runwayRatioOf(ratio);
+    // 官方硬规：gen4.5 T2V 仅支持 1280:720 与 720:1280
+    if (modelId === 'gen4.5' && !isI2v && rwRatio !== '1280:720' && rwRatio !== '720:1280') {
+      rwRatio = ratio === '9:16' || ratio === '3:4' ? '720:1280' : '1280:720';
+    }
     const payload = {
       model: modelId,
-      promptText: prompt,
-      ratio: runwayRatioOf(ratio),
-      duration,
+      ...(prompt ? { promptText: prompt.slice(0, 1000) } : {}),
+      ratio: rwRatio,
+      duration: Number(duration),
       ...(opts.seed !== undefined ? { seed: opts.seed } : {}),
     };
     if (firstFrame) payload.promptImage = firstFrame;
@@ -802,6 +849,65 @@ export async function queryProviderVideoTask(providerKey, { id, meta = {}, crede
   }
 
   throw new Error(`暂未实现厂商适配器：${providerKey}`);
+}
+
+/**
+ * 列出可灵账号下最近的视频任务（官方 v1 列表接口，全部为 GET 只读，不产生计费）。
+ * 说明：新版 /tasks 必须带 task_ids，无法罗列；v1 的 5 个列表接口能列出同一账号的新旧任务。
+ */
+const KLING_LIST_KINDS = ['text2video', 'image2video', 'omni-video', 'video-extend', 'lip-sync'];
+
+function mapKlingListStatus(st) {
+  const s = String(st || '').toLowerCase();
+  if (s === 'succeed' || s === 'succeeded' || s === 'success') return 'succeeded';
+  if (s === 'failed') return 'failed';
+  if (s === 'submitted') return 'queued';
+  if (s === 'processing' || s === 'running') return 'running';
+  return s || 'queued';
+}
+
+export async function listKlingTasks({ credentials, pageSize = 20, kinds = KLING_LIST_KINDS } = {}) {
+  const token = credentials.klingApiKey || signKlingJwt(credentials.klingAccessKey, credentials.klingSecretKey);
+  const base = resolveKlingBaseUrl(credentials);
+  const items = [];
+  const errors = [];
+  await Promise.all(
+    kinds.map(async (kind) => {
+      try {
+        const res = await httpJson(`${base}/v1/videos/${kind}?pageNum=1&pageSize=${encodeURIComponent(String(pageSize))}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          retries: 1,
+          label: '快手可灵任务列表',
+        });
+        for (const it of Array.isArray(res?.data) ? res.data : []) {
+          const vid = it?.task_result?.videos?.[0] || null;
+          const createdMs = Number(it?.created_at) || 0;
+          const id = String(it?.task_id || '');
+          if (!id) continue;
+          items.push({
+            id,
+            provider: 'kling',
+            model: null,
+            status: mapKlingListStatus(it?.task_status),
+            created_at: createdMs ? Math.floor(createdMs / 1000) : 0,
+            updated_at: it?.updated_at ? Math.floor(Number(it.updated_at) / 1000) : undefined,
+            resolution: null,
+            ratio: null,
+            duration: vid?.duration ? Math.round(Number(vid.duration)) : null,
+            draft: false,
+            klingTaskKind: kind,
+            klingVideoId: vid?.id || null,
+            error: it?.task_status_msg || null,
+            content: vid?.url ? { video_url: vid.url } : null,
+            source: 'kling-list',
+          });
+        }
+      } catch (err) {
+        errors.push({ kind, error: err.message });
+      }
+    }),
+  );
+  return { items, errors };
 }
 
 export async function waitProviderVideoTask(

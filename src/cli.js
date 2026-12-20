@@ -4,7 +4,7 @@ import { CONFIG_FILE, CONFIG_DIR, maskSecret, providerStatuses, readConfig, reso
 import { MODELS, DEFAULT_MODEL, DEFAULT_IMAGE_MODEL, IMAGE_MODELS, LLM_MODELS, DEFAULT_LLM_MODEL, resolveModel, resolveImageModel, resolveLlmModel, estimateCost, estimateImageCost, unitImagePrice } from './models.js';
 import { BASE_URL, buildContent, buildDraftContent, buildPayload, createTask, deleteTask, download, lastFrameExtOf, listTasks, queryTask, waitTask, slugify, stamp, videoExtOf } from './ark.js';
 import { buildMinimaxContextIrPayload, buildProviderVideoPayload, createProviderVideoTask, downloadProviderVideo, signKlingJwt, waitProviderVideoTask } from './adapters.js';
-import { buildImagePayload, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
+import { buildImagePayload, buildImageRequest, computeSize, normalizeImageOptions, runImageBatch, runImageCompare } from './image.js';
 import { BALANCE_THRESHOLD, assess, buildAccountReport, nameMatches, resolveAccessKey } from './account.js';
 import { canonicalQuery, signedRequest, toXDate } from './sign.js';
 import { PRESET_ORDER, resolvePreset } from './presets.js';
@@ -60,16 +60,23 @@ video 选项
       --draft             样片模式（仅 Seedance 2.5，480p 低成本试片）
       --draft-from <ID>   用样片任务 ID 出正式片（其余参数由平台复用）
 
-image 选项
-  -m, --model <名>        ${DEFAULT_IMAGE_MODEL}（默认）| seedream-4.5 | seedream-5.0-lite | seedream-5.0-pro | 完整 model id
-      --size <档>         1K | 2K（默认）| 4K 等，按模型能力；也可直接写 2048x1152
-      --ratio <比例>      1:1（默认）| 3:4 | 4:3 | 9:16 | 16:9 …（只用来折算短边像素）
+image 选项（多厂商生图：火山 Seedream / 百炼 Qwen·Wan / 海螺 H3 / 可灵 / Runway / 智谱 / 混元 / Vidu / 硅基流动 / Grok / Flux）
+  -m, --model <名>        ${DEFAULT_IMAGE_MODEL}（默认）| seedream-5.5 | flash | pro |
+                          qwen-image-3.0-pro | qwen3pro | wan2.7-image-pro | h3image |
+                          kling-image-4.0 | kling-o1 | runway-gen4-image |
+                          glm-image | cogview-4 | hunyuan-image-3.5 | vidu-image-q2 |
+                          zimage | zimageturbo | qwenimage | kolors | grok |
+                          flux（FLUX 3.1 Image）| klein（FLUX 3 Klein）| 完整 model id
+      --size <档>         按模型：1K | 1.5K | 2K | 4K | 8K | 1080p（默认取模型 2K / 首档）
+      --ratio <比例>      1:1（默认）| 3:4 | 4:3 | 9:16 | 16:9 | 3:2 | 2:3 | 21:9 | auto（可灵）
   -n, --n <张数>          1-15；>1 时按张连发（平台一次只保证 1 张），按实际张数计费
-      --compare <列表>    多模型对比，逗号分隔，如 --compare seedream-4.0,seedream-4.5
-  -r, --ref <文件>        参考图，可重复（≤14 张）；给了参考图自动走图生图/编辑
-      --format <格式>     jpeg（4.0 / 4.5 只支持这个）| png（5.0-lite / 5.0-pro）
-      --watermark         加「AI生成」水印
+      --compare <列表>    多模型对比，逗号分隔，可跨厂商：--compare seedream-5.5,qwen-image-3.0-pro,h3image
+  -r, --ref <文件>        参考图，可重复（上限按模型：Seedream 10-14 / 百炼 3-10 / 海螺 16 / 可灵 10 / Runway 3 / 混元 3-5 / Vidu 7 / Kontext 1 / Grok 1）
+      --format <格式>     按模型：jpeg | png | webp
+      --watermark         加「AI生成」水印（方舟 / 百炼 / 智谱）
   -o, --out <目录>        落盘目录（默认 ./output/images）
+  凭证：方舟用 apiKey；其余厂商用 ~/.ark/config.json 的多厂商密钥（ark config set zhipu-key / hunyuan-key / vidu-key / siliconflow-key / xai-key / bfl-key …）
+  注意：kling-image-4.0 需 2K/4K/8K；runway-gen4-image-turbo 必须带参考图；智谱 / 混元 / Vidu / 硅基流动单次 1 张（Z-Image 系列纯文生图）
 
 高级选项
       --seed <整数>               固定随机种子，同参数可复现
@@ -116,7 +123,18 @@ prompt 选项（提示词优化，走对话模型，不计视频额度）
   ark image "一只圆头奶蛙站在木地板上，暖光，产品摄影" --size 2K --ratio 1:1
   ark image "把背景换成纯白" --ref ./奶蛙.png
   ark image "奶蛙端着蛋糕，四种配色" -n 4 --size 2K
-  ark image "奶蛙" --compare seedream-4.0,seedream-4.5 --size 1K
+  ark image "奶蛙" --compare seedream-4.0,seedream-5.5 --size 1K
+  ark image "奶蛙" -m qwen-image-3.0-pro --size 1K --ratio 1:1      # 阿里云百炼 Qwen-Image
+  ark image "手办模型" -m h3image -r ./ref.png --size 2K            # 海螺 H3-Image 图生图
+  ark image "电影海报" -m kling-image-4.0 --size 2K                 # 可灵 Image 4.0（2K/4K/8K）
+  ark image "中文标题海报" -m glm-image --size 1.5K --ratio 3:4      # 智谱 GLM-Image
+  ark image "透明素材" -m hyimage --size 2K                         # 腾讯混元 Hy-Image 3.5
+  ark image "分镜首帧" -m viduq2 --size 2K --ratio 21:9             # 生数 Vidu Q2 Image
+  ark image "一只橘猫" -m kolors --size 1K --ratio 3:4             # 硅基流动 可图 Kolors（免费，1:1/3:4/9:16/1:2）
+  ark image "赛博城市" -m grok --size 2K --ratio 16:9               # xAI Grok Imagine 2.0
+  ark image "法式插画少女" -m flux --size 2K --ratio 3:4            # Black Forest Labs FLUX 3.1 Image
+  ark image "分镜草稿" -m klein --size 1K --ratio 16:9               # FLUX 3 Image Klein（草稿，≈¥0.06）
+  ark image "真假对比" --compare seedream-5.5,glm-image,hyimage --size 2K --ratio 1:1
 `;
 
 /* ---------------- 参数解析 ---------------- */
@@ -501,12 +519,18 @@ async function cmdConfig(flags, positional) {
       'kling-sk': 'klingSecretKey',
       'minimax-key': 'minimaxApiKey',
       'runway-key': 'runwayApiKey',
+      'zhipu-key': 'zhipuApiKey',
+      'hunyuan-key': 'hunyuanApiKey',
+      'vidu-key': 'viduApiKey',
+      'siliconflow-key': 'siliconflowApiKey',
+      'xai-key': 'xaiApiKey',
+      'bfl-key': 'bflApiKey',
       proxy: 'httpProxy',
       'http-proxy': 'httpProxy',
     };
     const field = keyMap[key];
     if (!field) {
-      fail('支持的配置项：api-key | access-key | secret-key | dashscope-key | kling-key | kling-ak | kling-sk | minimax-key | runway-key | proxy');
+      fail('支持的配置项：api-key | access-key | secret-key | dashscope-key | kling-key | kling-ak | kling-sk | minimax-key | runway-key | zhipu-key | hunyuan-key | vidu-key | siliconflow-key | xai-key | bfl-key | proxy');
     }
     if (!value) fail(`用法：ark config set ${key} <值>`);
     const cfg = readConfig();
@@ -696,72 +720,72 @@ async function runVideo(opts, flags) {
 
 async function cmdImage(flags, positional) {
   const prompt = positional.slice(1).join(' ').trim();
-  const opts = normalizeImageOptions({
-    model: pick(flags, 'model', 'm'),
-    prompt,
-    size: pick(flags, 'size'),
-    ratio: pick(flags, 'ratio'),
-    n: pick(flags, 'n'),
-    ref: flags.ref || flags.r || [],
-    watermark: Boolean(flags.watermark),
-    format: pick(flags, 'format'),
-  });
-  const payload = buildImagePayload({ ...opts, count: 1 });
-  const json = Boolean(flags.json);
-
-  if (flags['dry-run']) {
-    console.log(JSON.stringify({ url: `${BASE_URL}/images/generations`, body: payload }, null, 2));
-    return;
-  }
-
-  const { key: apiKey, source } = resolveApiKey();
   const compareKeys = flags.compare
     ? String(flags.compare)
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
     : [];
+  const opts = normalizeImageOptions(
+    {
+      model: pick(flags, 'model', 'm'),
+      prompt,
+      size: pick(flags, 'size'),
+      ratio: pick(flags, 'ratio'),
+      n: pick(flags, 'n'),
+      ref: flags.ref || flags.r || [],
+      watermark: Boolean(flags.watermark),
+      format: pick(flags, 'format'),
+    },
+    { loose: Boolean(compareKeys.length) },
+  );
+  const providerKey = opts.provider || opts.model.provider || DEFAULT_PROVIDER;
+  const json = Boolean(flags.json);
 
-  if (!json) {
-    if (compareKeys.length) {
-      const est = compareKeys.reduce(
-        (s, k) => s + (estimateImageCost(resolveImageModel(k), 1, { size: payload.size, refCount: opts.refs.length }) || 0),
-        0,
-      );
-      console.log(`对比      ${compareKeys.join(' / ')}`);
-      console.log(`规格      ${payload.size} · ${opts.ratio} · 每个模型 1 张`);
-      console.log(`预估费用  ≈ ${Math.round(est * 100) / 100} 元（${compareKeys.length} 个模型）`);
-    } else {
-      console.log(`模型      ${opts.model.label}（${opts.modelId}）`);
-      console.log(
-        `规格      ${payload.size} · ${opts.ratio} · 连发 ${opts.count} 次` +
-          `${opts.refs.length ? ` · 参考图 ${opts.refs.length} 张` : ''}${opts.watermark ? ' · 水印' : ''}`,
-      );
-      const costOpts = { size: payload.size, refCount: opts.refs.length };
-      const cost = estimateImageCost(opts.model, opts.count, costOpts);
-      const outUnit = unitImagePrice(opts.model, { size: payload.size, refCount: 0 });
-      const unit = unitImagePrice(opts.model, costOpts);
-      const detail =
-        opts.model.pricePerRef && opts.refs.length
-          ? `出图 ${outUnit} + 参考图 ${opts.model.pricePerRef}×${opts.refs.length} = ${unit} × ${opts.count} 张，仅供参考`
-          : `${unit} × ${opts.count} 张，仅供参考`;
-      console.log(
-        `预估费用  ${cost === null ? '该模型未内置单价，以官网计费为准' : `≈ ${cost} 元（${detail}）`}`,
-      );
+  if (flags['dry-run']) {
+    let creds = {};
+    try {
+      creds = providerKey === 'volcengine' ? { apiKey: resolveApiKey().key } : resolveProviderCredentials(providerKey).values;
+    } catch {
+      creds = {};
     }
-    console.log(`Key       ${source}`);
+    let req;
+    try {
+      req = buildImageRequest({ ...opts, count: opts.count || 1 }, creds);
+      for (const k of Object.keys(req.headers || {})) {
+        if (/^Authorization$/i.test(k)) req.headers[k] = req.headers[k].replace(/Bearer\s+.+/, 'Bearer <YOUR_API_KEY>');
+      }
+    } catch (err) {
+      req = { provider: providerKey, model: opts.modelId, error: err.message };
+    }
+    console.log(JSON.stringify(req, null, 2));
+    return;
   }
 
   const outDir = path.resolve(pick(flags, 'out', 'o') || path.join('output', 'images'));
+  const timeoutMs = (Number(pick(flags, 'timeout')) || 180) * 1000;
+  // 费用估算入参：Seedream 按像素分档要算真实像素；其余厂商按档位名匹配 priceBySize
+  const costOpts = {
+    size: Array.isArray(opts.model.priceTiers) && opts.model.priceTiers.length ? computeSize(opts.size, opts.ratio) : opts.size,
+    refCount: opts.refs.length,
+  };
 
   if (compareKeys.length) {
-    if (compareKeys.length < 2) fail('--compare 至少要 2 个模型，用逗号分隔，例如 --compare 4.0,4.5');
+    if (compareKeys.length < 2) fail('--compare 至少要 2 个模型，用逗号分隔，例如 --compare seedream-4.0,minimax-h3-image');
+    if (!json) {
+      const specs = compareKeys.map((k) => {
+        const m = resolveImageModel(k);
+        const est = estimateImageCost(m, 1, { size: opts.size, refCount: opts.refs.length });
+        return `${m.label}（${m.provider || 'volcengine'}${est == null ? '' : ` ≈¥${est}`}）`;
+      });
+      console.log(`对比      ${specs.join(' / ')}`);
+      console.log(`规格      ${opts.size} · ${opts.ratio} · 每个模型 1 张${opts.refs.length ? ` · 参考图 ${opts.refs.length} 张` : ''}`);
+    }
     const r = await runImageCompare({
-      apiKey,
       opts,
       modelKeys: compareKeys,
       outDir,
-      timeoutMs: (Number(pick(flags, 'timeout')) || 180) * 1000,
+      timeoutMs,
     });
     if (json) {
       console.log(JSON.stringify(r, null, 2));
@@ -769,10 +793,47 @@ async function cmdImage(flags, positional) {
     }
     for (const g of r.groups) {
       const file = g.files[0];
-      console.log(`${String(g.model).padEnd(24)} ${file ? `${file.file}  ${(file.bytes / 1024).toFixed(0)}KB` : `失败：${g.error}`}`);
+      console.log(
+        `${String(g.model).padEnd(24)} [${g.provider || 'volcengine'}] ${file ? `${file.file}  ${(file.bytes / 1024).toFixed(0)}KB` : `失败：${g.error}`}`,
+      );
     }
     console.log(`完成      ${r.got} 张，用时 ${(r.elapsedMs / 1000).toFixed(1)}s，费用 ≈ ${r.cost} 元`);
     return;
+  }
+
+  let credentials;
+  let keySource = '';
+  try {
+    if (providerKey === 'volcengine') {
+      const info = resolveApiKey();
+      credentials = { apiKey: info.key };
+      keySource = info.source;
+    } else {
+      const info = resolveProviderCredentials(providerKey);
+      credentials = info.values;
+      keySource = [...new Set(Object.values(info.sources || {}))].join(', ') || CONFIG_FILE;
+    }
+  } catch (err) {
+    fail(err.message, err.exitCode || 2);
+  }
+
+  if (!json) {
+    const specSize =
+      providerKey === 'volcengine' || providerKey === 'dashscope' ? computeSize(opts.size, opts.ratio) : opts.size;
+    console.log(`模型      ${opts.model.label}（${opts.modelId}）· ${providerKey}`);
+    console.log(
+      `规格      ${specSize} · ${opts.ratio} · 连发 ${opts.count} 次` +
+        `${opts.refs.length ? ` · 参考图 ${opts.refs.length} 张` : ''}${opts.watermark ? ' · 水印' : ''}`,
+    );
+    const cost = estimateImageCost(opts.model, opts.count, costOpts);
+    const outUnit = unitImagePrice(opts.model, { size: costOpts.size, refCount: 0 });
+    const unit = unitImagePrice(opts.model, costOpts);
+    const detail =
+      opts.model.pricePerRef && opts.refs.length
+        ? `出图 ${outUnit} + 参考图 ${opts.model.pricePerRef}×${opts.refs.length} = ${unit} × ${opts.count} 张，仅供参考`
+        : `${unit} × ${opts.count} 张，仅供参考`;
+    console.log(`预估费用  ${cost === null ? '该模型未内置单价，以官网计费为准' : `≈ ${cost} 元（${detail}）`}`);
+    console.log(`Key       ${keySource}`);
   }
 
   const started = Date.now();
@@ -784,10 +845,10 @@ async function cmdImage(flags, positional) {
   let result;
   try {
     result = await runImageBatch({
-      apiKey,
+      credentials,
       opts,
       outDir,
-      timeoutMs: (Number(pick(flags, 'timeout')) || 180) * 1000,
+      timeoutMs,
       onRound: ({ round, total, error }) => {
         if (json || total < 2) return;
         if (error) console.log(`\r第 ${round}/${total} 张失败：${String(error).slice(0, 60)}`);
@@ -801,7 +862,7 @@ async function cmdImage(flags, positional) {
   }
 
   if (json) {
-    console.log(JSON.stringify({ ...result, payload }, null, 2));
+    console.log(JSON.stringify(result, null, 2));
     return;
   }
   console.log(`完成      ${result.got} 张，用时 ${(result.elapsedMs / 1000).toFixed(1)}s`);
@@ -1180,10 +1241,10 @@ async function selftest() {
     assert(lastFrameExtOf('https://cdn.example/frame.jpeg?sign=1') === '.jpg', '尾帧默认应存 .jpg');
     assert(lastFrameExtOf('https://cdn.example/frame.png?sign=1') === '.png', 'png 尾帧应存 .png');
   });
-  check('已下线生图模型标记（4.5 / 5.0-lite 标注 EOS）', () => {
-    assert(IMAGE_MODELS['seedream-4.5'].deprecated === true, '4.5 应标已下线');
-    assert(IMAGE_MODELS['seedream-5.0-lite'].deprecated === true, '5.0-lite 应标已下线');
-    assert(!IMAGE_MODELS['seedream-5.5'].deprecated && !IMAGE_MODELS['seedream-4.0'].deprecated, '在役模型不应标已下线');
+  check('生图模型表：无已下线型号残留', () => {
+    assert(!IMAGE_MODELS['seedream-4.5'] && !IMAGE_MODELS['seedream-5.0-lite'], '下线型号仍残留');
+    assert(IMAGE_MODELS['seedream-5.5'] && IMAGE_MODELS['seedream-4.0'] && IMAGE_MODELS['seedream-5.0-flash'] && IMAGE_MODELS['seedream-5.0-pro'], '在役型号缺失');
+    assert(Object.values(IMAGE_MODELS).every((m) => !m.deprecated), '仍有标记 deprecated 的型号');
   });
   check('签名 x-date 格式', () => {
     assert(toXDate(new Date('2026-11-05T04:40:00.123Z')) === '20261105T044000Z', '格式错');
@@ -1243,7 +1304,7 @@ async function selftest() {
   check('生图模型别名与 4.0 主线 ID', () => {
     assert(resolveImageModel('4').id === 'doubao-seedream-4-0-20260415', '别名 4 失效');
     assert(resolveImageModel('seedream-4.0').id === 'doubao-seedream-4-0-20260415', '4.0 ID 不对');
-    assert(resolveImageModel('5.0-lite').id === 'doubao-seedream-5-0-260128', 'lite 别名失效');
+    assert(resolveImageModel('5.0-lite').key === 'custom', '已下线的 lite 不应再命中内置模型');
     assert(resolveImageModel('pro').group === false, 'pro 不该支持组图');
   });
   check('5.0 flash 是独立产品线（ID / 档位 / 组图 / 价格都不同）', () => {
@@ -1334,6 +1395,180 @@ async function selftest() {
     assert(p.size === '1024x1024', `size 错 ${p.size}`);
     assert(p.sequential_image_generation === 'disabled', '单图应 disabled');
     assert(!('image' in p), '无参考图不该带 image');
+  });
+
+  check('多厂商生图：十一家厂商声明 image 能力且模型表 31 个', () => {
+    for (const k of ['dashscope', 'kling', 'minimax', 'runway', 'zhipu', 'hunyuan', 'vidu', 'siliconflow', 'xai', 'bfl']) {
+      const p = providerList().find((x) => x.key === k);
+      assert(p && p.kinds.includes('image'), `${k} 未声明 image 能力`);
+    }
+    const keys = Object.keys(IMAGE_MODELS);
+    assert(keys.length === 31, `生图模型应 31 个，实际 ${keys.length}`);
+    for (const [k, m] of Object.entries(IMAGE_MODELS)) {
+      assert(m.provider, `${k} 缺 provider`);
+      assert(m.label && m.id, `${k} 缺 label/id`);
+    }
+    assert(resolveImageModel('qwen3pro').key === 'qwen-image-3.0-pro', 'qwen3pro 别名失效');
+    assert(resolveImageModel('h3image').key === 'minimax-h3-image', 'h3image 别名失效');
+    assert(resolveImageModel('kling-4.0-image').key === 'kling-image-4.0', 'kling-4.0-image 别名失效');
+    assert(resolveImageModel('runway-image').provider === 'runway', 'runway-image provider 错');
+    assert(resolveImageModel('qwen-image-3.0-pro').provider === 'dashscope', 'qwen provider 错');
+    assert(resolveImageModel('seedream-4.0').provider === 'volcengine', 'seedream provider 错');
+    assert(resolveImageModel('glm').key === 'glm-image' && resolveImageModel('cogview').key === 'cogview-4' && resolveImageModel('cogview3flash').key === 'cogview-3-flash', '智谱别名失效');
+    assert(resolveImageModel('hyimage').key === 'hunyuan-image-3.5' && resolveImageModel('hyimage30').key === 'hunyuan-image-3.0', '混元别名失效');
+    assert(resolveImageModel('viduq2').key === 'vidu-image-q2', 'vidu 别名失效');
+    assert(resolveImageModel('zimage').key === 'siliconflow-z-image' && resolveImageModel('zimageturbo').provider === 'siliconflow' && resolveImageModel('kolors').provider === 'siliconflow' && resolveImageModel('qwenimage').key === 'siliconflow-qwen-image', '硅基流动别名失效');
+    assert(resolveImageModel('grok').provider === 'xai', 'grok 别名失效');
+    assert(resolveImageModel('flux').key === 'flux-3.1-image' && resolveImageModel('flux').provider === 'bfl', 'flux 别名失效');
+    assert(resolveImageModel('klein').key === 'flux-3-image-klein', 'klein 别名失效');
+  });
+
+  check('多厂商生图：priceBySize 按档计价 + 参考图附加', () => {
+    assert(unitImagePrice(resolveImageModel('qwen3pro'), { size: '1K' }) === 0.25, 'qwen3pro 1K 应为 0.25');
+    assert(unitImagePrice(resolveImageModel('qwen3pro'), { size: '2K' }) === 0.5, 'qwen3pro 2K 应为 0.5');
+    assert(unitImagePrice(resolveImageModel('h3image'), { size: '4K' }) === 0.45, 'h3image 4K 应为 0.45');
+    assert(unitImagePrice(resolveImageModel('kling-image-4.0'), { size: '8K' }) === 1.12, 'kling 8K 应为 1.12');
+    assert(unitImagePrice(resolveImageModel('kling-image-4.0'), { size: '2K', refCount: 2 }) === 0.49, 'kling 2K+2图 应为 0.49');
+    assert(unitImagePrice(resolveImageModel('runway-gen4-image'), { size: '1080p' }) === 0.58, 'runway 应为 0.58');
+  });
+
+  check('多厂商生图：各厂商请求体按契约组装', () => {
+    const ref = 'https://example.com/a.png';
+    const ds = buildImageRequest(
+      normalizeImageOptions({ model: 'qwen3pro', prompt: '猫', size: '1K', ratio: '1:1', ref: [ref] }),
+      { dashscopeApiKey: 'sk-sp-test' },
+    );
+    assert(ds.endpoint === 'https://token-plan.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation', `百炼域名错：${ds.endpoint}`);
+    assert(ds.body.model === 'qwen-image-3.0-pro', '百炼 model 错');
+    assert(ds.body.input.messages[0].content.some((c) => c.image === ref), '百炼参考图未带');
+    assert(ds.body.input.messages[0].content.some((c) => c.text === '猫'), '百炼提示词未带');
+    assert(ds.body.parameters.size === '1024*1024' && ds.body.parameters.n === 1, `百炼参数错：${JSON.stringify(ds.body.parameters)}`);
+
+    const mm = buildImageRequest(
+      normalizeImageOptions({ model: 'h3image', prompt: '猫', size: '2K', ratio: '16:9', ref: [ref] }),
+      { minimaxApiKey: 'k' },
+    );
+    assert(mm.endpoint === 'https://api.minimax.cn/v1/images/edits', `海螺带参考图应走 edits：${mm.endpoint}`);
+    assert(mm.body.aspect_ratio === '16:9' && mm.body.area === '2K' && mm.body.size === 'auto', `海螺尺寸参数错：${JSON.stringify(mm.body)}`);
+    assert(mm.body.images[0].image_url === ref, '海螺参考图错');
+    const mmT2i = buildImageRequest(normalizeImageOptions({ model: 'h3image', prompt: '猫', size: '1K', ratio: '3:4' }), { minimaxApiKey: 'k' });
+    assert(mmT2i.endpoint.endsWith('/v1/images/generations'), '海螺无参考图应走 generations');
+
+    const kl = buildImageRequest(
+      normalizeImageOptions({ model: 'kling-image-4.0', prompt: '猫', size: '4K', ratio: '16:9', ref: [ref] }),
+      { klingApiKey: 'k' },
+    );
+    assert(kl.endpoint === 'https://api-beijing.klingai.com/image-generation/kling-4.0', `可灵端点错：${kl.endpoint}`);
+    assert(kl.mode === 'async', '可灵应为异步任务');
+    assert(kl.body.settings.resolution === '4k' && kl.body.settings.aspect_ratio === '16:9', `可灵参数错：${JSON.stringify(kl.body.settings)}`);
+    assert(kl.body.contents.some((c) => c.type === 'refer_image' && c.url === ref), '可灵参考图错');
+
+    const rwOpts = normalizeImageOptions({ model: 'runway-gen4-image', prompt: '猫', size: '1080p', ratio: '1:1', ref: [ref] });
+    const rw = buildImageRequest(rwOpts, { runwayApiKey: 'k' });
+    assert(rw.endpoint === 'https://api.dev.runwayml.com/v1/text_to_image', `Runway 端点错：${rw.endpoint}`);
+    assert(rw.headers['X-Runway-Version'] === '2024-11-06', 'Runway 版本头缺失');
+    assert(rw.body.model === 'gen4_image' && rw.body.ratio === '1024:1024', `Runway 参数错：${JSON.stringify(rw.body)}`);
+    assert(rw.body.referenceImages[0].uri === ref && rw.body.referenceImages[0].tag === 'img1', 'Runway 参考图错');
+  });
+
+  check('多厂商生图：Turbo 必须带参考图、比例白名单拦截', () => {
+    let threw = 0;
+    try { normalizeImageOptions({ model: 'runway-gen4-image-turbo', prompt: '猫', size: '1080p' }); } catch { threw++; }
+    try { normalizeImageOptions({ model: 'kling-image-4.0', prompt: '猫', size: '2K', ratio: '4:5' }); } catch { threw++; }
+    assert(threw === 2, `应拦下 2 条，实际 ${threw}`);
+    const ok = normalizeImageOptions({ model: 'runway-gen4-image-turbo', prompt: '猫', size: '1080p', ratio: '1:1', ref: ['https://example.com/r.png'] });
+    assert(ok.model.requiresRefs === true && ok.provider === 'runway', 'Turbo 合法参数未通过');
+  });
+
+  check('新增五厂生图：智谱 / 混元 / Vidu / 硅基流动 / Grok 请求体契约', () => {
+    const ref = 'https://example.com/ref.png';
+    // 智谱 GLM-Image：纯文生图，尺寸按 32 对齐且有面积上限
+    const zp = buildImageRequest(normalizeImageOptions({ model: 'glm-image', prompt: '猫', size: '1.5K', ratio: '3:4' }), { zhipuApiKey: 'k' });
+    assert(zp.endpoint === 'https://open.bigmodel.cn/api/paas/v4/images/generations', `智谱端点错：${zp.endpoint}`);
+    assert(zp.body.model === 'glm-image' && /^\d+x\d+$/.test(zp.body.size), `智谱参数错：${JSON.stringify(zp.body)}`);
+    const [zw, zh] = zp.body.size.split('x').map(Number);
+    assert(zw % 32 === 0 && zh % 32 === 0 && zw <= 2048 && zh <= 2048 && zw * zh <= 4194304, `智谱尺寸越界：${zp.body.size}`);
+    assert(zp.body.watermark_enabled === false, '智谱默认必须显式传 watermark_enabled: false（官方默认 true 会加「AI生成」水印）');
+    const zpWm = buildImageRequest(normalizeImageOptions({ model: 'glm-image', prompt: '猫', size: '1.5K', ratio: '3:4', watermark: true }), { zhipuApiKey: 'k' });
+    assert(zpWm.body.watermark_enabled === true, '勾选 AI 水印时智谱应传 watermark_enabled: true');
+    let threw = 0;
+    try { buildImageRequest(normalizeImageOptions({ model: 'cogview-4', prompt: '猫', size: '1K', ref: [ref] }), { zhipuApiKey: 'k' }); } catch { threw++; }
+    assert(threw === 1, '智谱带参考图应被拦下');
+
+    // 腾讯混元 3.5：Chat messages 协议；带参考图 task_type=image2image
+    const hyT = buildImageRequest(normalizeImageOptions({ model: 'hyimage', prompt: '猫', size: '2K', ratio: '1:1' }), { hunyuanApiKey: 'k' });
+    assert(hyT.endpoint === 'https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/generation', `混元 3.5 端点错：${hyT.endpoint}`);
+    assert(hyT.body.model === 'hy-image-v3.5' && hyT.body.task_type === 'text2image', `混元 3.5 model/task_type 错：${JSON.stringify(hyT.body)}`);
+    assert(hyT.body.messages[0].content === '猫' && hyT.body.size === '2048x2048', `混元 3.5 参数错：${JSON.stringify(hyT.body)}`);
+    const hyI = buildImageRequest(normalizeImageOptions({ model: 'hyimage', prompt: '猫', size: '1K', ratio: '16:9', ref: [ref] }), { hunyuanApiKey: 'k' });
+    assert(hyI.body.task_type === 'image2image' && Array.isArray(hyI.body.messages[0].content), '混元 3.5 带参考图应走 image2image 数组 content');
+    assert(hyI.body.messages[0].content.some((c) => c.type === 'image_url' && c.image_url.url === ref), '混元 3.5 参考图未带');
+    const hy3 = buildImageRequest(normalizeImageOptions({ model: 'hyimage30', prompt: '猫', size: '1K', ratio: '1:1', ref: [ref] }), { hunyuanApiKey: 'k' });
+    assert(hy3.endpoint === 'https://tokenhub.tencentmaas.com/v1/wand/hunyuan-image/v3-generation', `混元 3.0 端点错：${hy3.endpoint}`);
+    assert(hy3.body.model === 'hy-image-v3' && hy3.body.images[0] === ref && hy3.body.size === '1024x1024', `混元 3.0 参数错：${JSON.stringify(hy3.body)}`);
+
+    // Vidu Q2：异步任务，Token 鉴权
+    const vd = buildImageRequest(normalizeImageOptions({ model: 'viduq2', prompt: '猫', size: '2K', ratio: '16:9', ref: [ref] }), { viduApiKey: 'vda_x' });
+    assert(vd.endpoint === 'https://api.vidu.cn/ent/v2/reference2image' && vd.mode === 'async', `Vidu 端点/模式错：${vd.endpoint}`);
+    assert(vd.headers.Authorization === 'Token vda_x', `Vidu 鉴权头错：${vd.headers.Authorization}`);
+    assert(vd.body.model === 'viduq2' && vd.body.resolution === '2K' && vd.body.aspect_ratio === '16:9' && vd.body.images[0] === ref, `Vidu 参数错：${JSON.stringify(vd.body)}`);
+
+    // 硅基流动：OpenAI 风格 image_size/batch_size；Z-Image 纯文生图（不接受参考图）
+    let zThrew = 0;
+    try { normalizeImageOptions({ model: 'zimage', prompt: '猫', size: '1K', ratio: '1:1', ref: [ref] }); } catch { zThrew++; }
+    assert(zThrew === 1, 'Z-Image 带参考图应被拦下');
+    const sf = buildImageRequest(normalizeImageOptions({ model: 'zimage', prompt: '猫', size: '1K', ratio: '16:9' }), { siliconflowApiKey: 'sk-x' });
+    assert(sf.endpoint === 'https://api.siliconflow.cn/v1/images/generations', `硅基端点错：${sf.endpoint}`);
+    assert(sf.body.model === 'Tongyi-MAI/Z-Image' && /^\d+x\d+$/.test(sf.body.image_size) && !('image' in sf.body), `Z-Image 参数错：${JSON.stringify(sf.body)}`);
+    assert(sf.headers['X-Enable-Watermark'] === '0', '硅基流动默认应传 X-Enable-Watermark: 0 关闭显式水印');
+    const sfWm = buildImageRequest(normalizeImageOptions({ model: 'kolors', prompt: '猫', size: '1K', ratio: '1:1', watermark: true }), { siliconflowApiKey: 'sk-x' });
+    assert(sfWm.headers['X-Enable-Watermark'] === '1', '勾选 AI 水印应传 X-Enable-Watermark: 1');
+    const sf2 = buildImageRequest(normalizeImageOptions({ model: 'zimageturbo', prompt: '猫', size: '1K', ratio: '1:1', n: 3 }), { siliconflowApiKey: 'sk-x' });
+    assert(sf2.body.batch_size === 3 && !('image' in sf2.body), `硅基 batch_size 错：${JSON.stringify(sf2.body)}`);
+    // 硅基流动只接受固定 image_size 白名单：按比例映射（Kolors 实测白名单）
+    const kc = buildImageRequest(normalizeImageOptions({ model: 'kolors', prompt: '猫', size: '1K', ratio: '3:4' }), { siliconflowApiKey: 'sk-x' });
+    assert(kc.body.image_size === '960x1280', `Kolors 3:4 应映射 960x1280，实际 ${kc.body.image_size}`);
+    const kc11 = buildImageRequest(normalizeImageOptions({ model: 'kolors', prompt: '猫', size: '1K', ratio: '1:1' }), { siliconflowApiKey: 'sk-x' });
+    assert(kc11.body.image_size === '1024x1024', `Kolors 1:1 应映射 1024x1024，实际 ${kc11.body.image_size}`);
+    const qw = buildImageRequest(normalizeImageOptions({ model: 'qwenimage', prompt: '猫', size: '1K', ratio: '16:9' }), { siliconflowApiKey: 'sk-x' });
+    assert(qw.body.model === 'Qwen/Qwen-Image' && qw.body.image_size === '1664x928', `Qwen-Image 16:9 应映射 1664x928，实际 ${JSON.stringify(qw.body)}`);
+    const qw2 = buildImageRequest(normalizeImageOptions({ model: 'qwenimage', prompt: '猫', size: '2K', ratio: '16:9' }), { siliconflowApiKey: 'sk-x' });
+    assert(qw2.body.image_size === '2048x1152', `Qwen-Image 2K 应 2048x1152，实际 ${qw2.body.image_size}`);
+    const qw15 = buildImageRequest(normalizeImageOptions({ model: 'qwenimage', prompt: '猫', size: '1.5K', ratio: '1:1' }), { siliconflowApiKey: 'sk-x' });
+    assert(qw15.body.image_size === '1536x1536', `Qwen-Image 1.5K 应 1536x1536，实际 ${qw15.body.image_size}`);
+    const zt2 = buildImageRequest(normalizeImageOptions({ model: 'zimageturbo', prompt: '猫', size: '2K', ratio: '16:9' }), { siliconflowApiKey: 'sk-x' });
+    assert(zt2.body.image_size === '2048x1152', `Z-Image Turbo 2K 应 2048x1152，实际 ${zt2.body.image_size}`);
+    const zi2 = buildImageRequest(normalizeImageOptions({ model: 'zimage', prompt: '猫', size: '2K', ratio: '1:1' }), { siliconflowApiKey: 'sk-x' });
+    assert(zi2.body.image_size === '2048x2048', `Z-Image 2K 应 2048x2048，实际 ${zi2.body.image_size}`);
+
+    // xAI Grok：文生图 / 带参考图走 edits
+    const gk = buildImageRequest(normalizeImageOptions({ model: 'grok', prompt: '猫', size: '2K', ratio: '16:9' }), { xaiApiKey: 'xai-x' });
+    assert(gk.endpoint === 'https://api.x.ai/v1/images/generations', `Grok 端点错：${gk.endpoint}`);
+    assert(gk.body.model === 'grok-imagine-image-2.0' && gk.body.resolution === '2k' && gk.body.aspect_ratio === '16:9', `Grok 参数错：${JSON.stringify(gk.body)}`);
+    const gkE = buildImageRequest(normalizeImageOptions({ model: 'grok', prompt: '猫', size: '1K', ratio: '1:1', ref: [ref] }), { xaiApiKey: 'xai-x' });
+    assert(gkE.endpoint === 'https://api.x.ai/v1/images/edits' && gkE.body.image.url === ref && gkE.body.image.type === 'image_url', `Grok edits 参数错：${JSON.stringify(gkE.body)}`);
+
+    // BFL FLUX：异步（polling_url）+ x-key；精确 width/height 直传；带参考图走 images 数组
+    const fl = buildImageRequest(normalizeImageOptions({ model: 'flux', prompt: '猫', size: '1K', ratio: '1:1' }), { bflApiKey: 'bf-x' });
+    assert(fl.endpoint === 'https://api.bfl.ai/v1/flux-3.1-image' && fl.mode === 'async', `FLUX 端点/模式错：${fl.endpoint}/${fl.mode}`);
+    assert(fl.headers['x-key'] === 'bf-x' && fl.body.prompt === '猫' && fl.body.width === 1024 && fl.body.height === 1024, `FLUX 参数错：${JSON.stringify(fl.body)}`);
+    assert(!('images' in fl.body) && !('aspect_ratio' in fl.body) && !('resolution' in fl.body), 'FLUX 纯文生图不该带 images/aspect_ratio/resolution');
+    const flRef = buildImageRequest(normalizeImageOptions({ model: 'flux', prompt: '猫', size: '2K', ratio: '16:9', ref: [ref], format: 'png' }), { bflApiKey: 'bf-x' });
+    assert(flRef.body.width === 2048 && flRef.body.height === 1152, `FLUX 2K 16:9 尺寸错：${flRef.body.width}x${flRef.body.height}`);
+    assert(flRef.body.images?.[0] === ref && flRef.body.output_format === 'png', `FLUX 参考图/格式错：${JSON.stringify(flRef.body)}`);
+    const fl4k = buildImageRequest(normalizeImageOptions({ model: 'flux', prompt: '猫', size: '4K', ratio: '1:1' }), { bflApiKey: 'bf-x' });
+    assert(fl4k.body.width * fl4k.body.height <= 16777216, `FLUX 4K 越界：${fl4k.body.width}x${fl4k.body.height}`);
+    const kl = buildImageRequest(normalizeImageOptions({ model: 'klein', prompt: '猫', size: '1K', ratio: '1:1' }), { bflApiKey: 'bf-x' });
+    assert(kl.endpoint === 'https://api.bfl.ai/v1/flux-3-image-klein' && kl.mode === 'async', `Klein 端点错：${kl.endpoint}`);
+    assert(kl.body.width === 1024 && kl.body.height === 1024, `Klein 尺寸错：${JSON.stringify(kl.body)}`);
+
+    // 计价
+    assert(unitImagePrice(resolveImageModel('viduq2'), { size: '4K' }) === 0.3125, 'Vidu 4K 应 0.3125');
+    assert(unitImagePrice(resolveImageModel('hyimage'), { size: '2K' }) === 0.2, '混元 2K 应 0.2');
+    assert(unitImagePrice(resolveImageModel('grok'), { size: '2K', refCount: 1 }) === 0.5, 'Grok 2K+1 参考图应 0.5');
+    assert(unitImagePrice(resolveImageModel('flux'), { size: '1024x1024' }) === 0.22, 'FLUX 3.1 1MP 应 0.22');
+    assert(unitImagePrice(resolveImageModel('flux'), { size: '2048x2048' }) === 0.43, 'FLUX 3.1 4MP 应 0.43');
+    assert(unitImagePrice(resolveImageModel('klein'), { size: '1024x1024' }) === 0.06, 'Klein 1K 应 0.06');
   });
 
   check('预设：三套骨架与参数齐备', () => {
@@ -1666,7 +1901,13 @@ async function selftest() {
     assert(mmIr.endpoint.endsWith('/v2/h3_context_ir') && mmIr.payload.ratio === '16:9' && mmIr.payload.content?.[0]?.text === '雨夜咖啡馆', 'MiniMax H3 Context-IR 组包错误');
 
     const rwBuilt = buildProviderVideoPayload('runway', normalizeVideoOptions({ model: 'runway-gen4.5', prompt: 'cinematic', ratio: '9:16', duration: 5 }));
-    assert(rwBuilt.payload.ratio === '720:1280', 'Runway 比例映射错误');
+    assert(rwBuilt.payload.model === 'gen4.5' && rwBuilt.payload.ratio === '720:1280', 'Runway Gen-4.5 ID 或比例映射错误');
+
+    const rwAleph = buildProviderVideoPayload('runway', normalizeVideoOptions({ model: 'runway-aleph2', prompt: 'Relight to sunset', video: ['https://example.com/v.mp4'], ratio: '16:9', duration: 5 }));
+    assert(rwAleph.endpoint.endsWith('/v1/video_to_video') && rwAleph.payload.model === 'aleph2' && rwAleph.payload.videoUri === 'https://example.com/v.mp4', 'Runway Aleph 2.0 组包错误');
+
+    const rwAct = buildProviderVideoPayload('runway', normalizeVideoOptions({ model: 'runway-act-two', prompt: 'act', image: 'https://example.com/char.jpg', video: ['https://example.com/drv.mp4'], ratio: '16:9', duration: 5 }));
+    assert(rwAct.endpoint.endsWith('/v1/character_performance') && rwAct.payload.model === 'act_two' && rwAct.payload.reference?.uri === 'https://example.com/drv.mp4', 'Runway Act-Two 组包错误');
   });
 
   let failed = 0;
